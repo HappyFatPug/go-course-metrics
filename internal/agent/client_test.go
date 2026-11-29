@@ -87,7 +87,7 @@ func TestPostMetrics(t *testing.T) {
 				logger: slog.Default(),
 			}
 
-			_, ok := client.postMetrics(test.m)
+			_, ok := client.postMetrics(t.Context(), test.m)
 			if test.wantError {
 				assert.False(t, ok)
 			} else {

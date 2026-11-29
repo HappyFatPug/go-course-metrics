@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"strconv"
@@ -9,9 +10,9 @@ import (
 )
 
 type MetricsRepository interface {
-	Find(mType, name string) (*models.Metrics, bool)
-	Save(m *models.Metrics) error
-	GetAll() []models.Metrics
+	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
+	Save(ctx context.Context, m *models.Metrics) error
+	GetAll(ctx context.Context) []models.Metrics
 }
 
 type MetricsService struct {
@@ -26,13 +27,13 @@ func NewMetricsService(repo MetricsRepository, logger *slog.Logger) *MetricsServ
 	}
 }
 
-func (s *MetricsService) UpdateMetricRaw(mType, mName, mValue string) error {
+func (s *MetricsService) UpdateMetricRaw(ctx context.Context, mType, mName, mValue string) error {
 	m, err := s.buildMetric(mType, mName, mValue)
 	if err != nil {
 		return err
 	}
 
-	return s.UpdateMetric(m)
+	return s.UpdateMetric(ctx, m)
 }
 
 func (s *MetricsService) buildMetric(mType, mName, mValue string) (*models.Metrics, error) {
@@ -62,13 +63,13 @@ func (s *MetricsService) buildMetric(mType, mName, mValue string) (*models.Metri
 	}
 }
 
-func (s *MetricsService) UpdateMetric(m *models.Metrics) error {
+func (s *MetricsService) UpdateMetric(ctx context.Context, m *models.Metrics) error {
 	var err error
 	switch m.MType {
 	case models.Counter:
-		err = s.updateCounter(m)
+		err = s.updateCounter(ctx, m)
 	case models.Gauge:
-		err = s.updateGauge(m)
+		err = s.updateGauge(ctx, m)
 	default:
 		err = errors.New("wrong type")
 	}
@@ -76,18 +77,18 @@ func (s *MetricsService) UpdateMetric(m *models.Metrics) error {
 	return err
 }
 
-func (s *MetricsService) updateCounter(updateData *models.Metrics) error {
+func (s *MetricsService) updateCounter(ctx context.Context, updateData *models.Metrics) error {
 	if updateData.MType != models.Counter {
 		return errors.New("wrong type")
 	}
 
-	dbMetrics := s.getOrCreateMetric(models.Counter, updateData.ID)
+	dbMetrics := s.getOrCreateMetric(ctx, models.Counter, updateData.ID)
 	if dbMetrics.Delta != nil {
 		*updateData.Delta += *dbMetrics.Delta
 	}
 	dbMetrics.Delta = updateData.Delta
 
-	err := s.repo.Save(dbMetrics)
+	err := s.repo.Save(ctx, dbMetrics)
 	if err != nil {
 		return err
 	}
@@ -96,8 +97,8 @@ func (s *MetricsService) updateCounter(updateData *models.Metrics) error {
 	return nil
 }
 
-func (s *MetricsService) updateGauge(updateData *models.Metrics) error {
-	err := s.repo.Save(updateData)
+func (s *MetricsService) updateGauge(ctx context.Context, updateData *models.Metrics) error {
+	err := s.repo.Save(ctx, updateData)
 	if err != nil {
 		return err
 	}
@@ -106,18 +107,18 @@ func (s *MetricsService) updateGauge(updateData *models.Metrics) error {
 	return nil
 }
 
-func (s *MetricsService) getOrCreateMetric(mType, name string) *models.Metrics {
-	metrics, ok := s.repo.Find(mType, name)
+func (s *MetricsService) getOrCreateMetric(ctx context.Context, mType, name string) *models.Metrics {
+	metrics, ok := s.repo.Find(ctx, mType, name)
 	if !ok {
 		return &models.Metrics{ID: name, MType: mType}
 	}
 	return metrics
 }
 
-func (s *MetricsService) GetMetric(mType, name string) (*models.Metrics, bool) {
-	return s.repo.Find(mType, name)
+func (s *MetricsService) GetMetric(ctx context.Context, mType, name string) (*models.Metrics, bool) {
+	return s.repo.Find(ctx, mType, name)
 }
 
-func (s *MetricsService) GetAllMetrics() []models.Metrics {
-	return s.repo.GetAll()
+func (s *MetricsService) GetAllMetrics(ctx context.Context) []models.Metrics {
+	return s.repo.GetAll(ctx)
 }

@@ -3,17 +3,21 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HappyFatPug/go-course-metrics/internal/app"
 	"github.com/HappyFatPug/go-course-metrics/internal/config"
+	"github.com/HappyFatPug/go-course-metrics/internal/handler/mock"
 	"github.com/HappyFatPug/go-course-metrics/internal/middleware"
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
+	"github.com/golang/mock/gomock"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,7 +144,7 @@ func TestGetMetric(t *testing.T) {
 			require.NoError(t, err)
 
 			for _, m := range initialMetrics {
-				assert.NoError(t, app.Service.UpdateMetricRaw(m.mType, m.ID, m.Value))
+				assert.NoError(t, app.Service.UpdateMetricRaw(t.Context(), m.mType, m.ID, m.Value))
 			}
 
 			router := mux.NewRouter()
@@ -186,7 +190,7 @@ func TestGetAll(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, m := range initialMetrics {
-		assert.NoError(t, app.Service.UpdateMetricRaw(m.mType, m.ID, m.Value))
+		assert.NoError(t, app.Service.UpdateMetricRaw(t.Context(), m.mType, m.ID, m.Value))
 	}
 
 	router := mux.NewRouter()
@@ -408,7 +412,7 @@ func TestGetMetricJSON(t *testing.T) {
 			require.NoError(t, err)
 
 			for _, m := range initialMetricsRaw {
-				assert.NoError(t, app.Service.UpdateMetricRaw(m.mType, m.ID, m.Value))
+				assert.NoError(t, app.Service.UpdateMetricRaw(t.Context(), m.mType, m.ID, m.Value))
 			}
 
 			router := mux.NewRouter()
@@ -444,5 +448,57 @@ func TestGetMetricJSON(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPingDB(t *testing.T) {
+	testCases := []struct {
+		dbConnOK   bool
+		dbWaitTime time.Duration
+	}{
+		{
+			dbConnOK: true,
+		},
+		{
+			dbConnOK: false,
+		},
+	}
+
+	for _, test := range testCases {
+		ctrl := gomock.NewController(t)
+		db := mock.NewMockDB(ctrl)
+
+		if test.dbConnOK {
+			db.EXPECT().PingContext(gomock.Any()).Return(nil)
+		} else {
+			db.EXPECT().PingContext(gomock.Any()).Return(errors.New(""))
+		}
+
+		app, err := getTestApp()
+		require.NoError(t, err)
+
+		handler := DBPing(db, app.Logger)
+		srv := httptest.NewServer(handler)
+		defer srv.Close()
+
+		r, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+		require.NoError(t, err)
+
+		resp, err := srv.Client().Do(r)
+		require.NoError(t, err)
+
+		defer resp.Body.Close()
+		respBody, err := io.ReadAll(resp.Body)
+		assert.NoError(t, err)
+
+		respBodyString := strings.ReplaceAll(string(respBody), "\n", "")
+
+		if test.dbConnOK {
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "", respBodyString)
+		} else {
+			assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+			assert.Equal(t, http.StatusText(http.StatusInternalServerError), respBodyString)
+		}
 	}
 }

@@ -64,9 +64,9 @@ func TestUpdateMetric(t *testing.T) {
 			)
 
 			if !test.wantError {
-				assert.NoError(t, s.UpdateMetricRaw(test.mType, test.mName, test.mValue))
+				assert.NoError(t, s.UpdateMetricRaw(t.Context(), test.mType, test.mName, test.mValue))
 			} else {
-				assert.Error(t, s.UpdateMetricRaw(test.mType, test.mName, test.mValue))
+				assert.Error(t, s.UpdateMetricRaw(t.Context(), test.mType, test.mName, test.mValue))
 			}
 		})
 	}

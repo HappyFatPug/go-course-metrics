@@ -31,7 +31,10 @@ func main() {
 	router.HandleFunc("/", handler.GetAll(app.Service, app.Logger)).Methods("GET")
 	router.HandleFunc("/update/{type}/{name}/{value}", handler.UpdateMetric(app.Service, app.Logger)).Methods("POST")
 	router.HandleFunc("/value/{type}/{name}", handler.GetMetric(app.Service)).Methods("GET")
-	router.HandleFunc("/ping", handler.DBPing(app.DB, app.Logger)).Methods("GET")
+
+	if config.DBCfg.DatabaseDSN != "" {
+		router.HandleFunc("/ping", handler.DBPing(app.DB, app.Logger)).Methods("GET")
+	}
 
 	jsonRouter := router.PathPrefix("").Subrouter()
 	jsonRouter.Use(middleware.JSONRequired(app.Logger))
@@ -74,13 +77,13 @@ func main() {
 				select {
 				case <-ctx.Done():
 					app.Logger.Info("Dumper: shutdown signal received")
-					err := app.Repository.CreateDump()
+					err := app.Repository.CreateDump(ctx)
 					if err != nil {
 						app.Logger.Error("dump file create error", slog.String("error", err.Error()))
 					}
 					return
 				case <-ticker.C:
-					err := app.Repository.CreateDump()
+					err := app.Repository.CreateDump(ctx)
 					if err != nil {
 						app.Logger.Error("dump file create error", slog.String("error", err.Error()))
 					}
@@ -100,13 +103,15 @@ func main() {
 		app.Logger.Warn("Server stopped")
 	}
 
-	dbShutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	if config.DBCfg.DatabaseDSN != "" {
+		dbShutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
 
-	if err := app.DB.Close(dbShutdownCtx); err != nil {
-		app.Logger.Error("DB close error", slog.String("error", err.Error()))
-	} else {
-		app.Logger.Warn("DB connection closed")
+		if err := app.DB.Close(dbShutdownCtx); err != nil {
+			app.Logger.Error("DB close error", slog.String("error", err.Error()))
+		} else {
+			app.Logger.Warn("DB connection closed")
+		}
 	}
 
 	wg.Wait()

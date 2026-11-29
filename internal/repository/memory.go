@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -21,7 +22,7 @@ func NewInMemMetricsRepository() *InMemMetricsRepository {
 	}
 }
 
-func (repo *InMemMetricsRepository) Find(mType, name string) (*models.Metrics, bool) {
+func (repo *InMemMetricsRepository) Find(_ context.Context, mType, name string) (*models.Metrics, bool) {
 	switch mType {
 	case models.Counter:
 		repo.counterMu.Lock()
@@ -41,7 +42,7 @@ func (repo *InMemMetricsRepository) Find(mType, name string) (*models.Metrics, b
 	return nil, false
 }
 
-func (repo *InMemMetricsRepository) Save(m *models.Metrics) error {
+func (repo *InMemMetricsRepository) Save(_ context.Context, m *models.Metrics) error {
 	if m.Value == nil && m.MType == models.Gauge ||
 		m.Delta == nil && m.MType == models.Counter {
 		return errors.New("value is undefined")
@@ -63,7 +64,7 @@ func (repo *InMemMetricsRepository) Save(m *models.Metrics) error {
 	return nil
 }
 
-func (repo *InMemMetricsRepository) GetAll() []models.Metrics {
+func (repo *InMemMetricsRepository) GetAll(_ context.Context) []models.Metrics {
 	var metrics []models.Metrics
 
 	repo.counterMu.Lock()

@@ -1,4 +1,4 @@
-package db
+package database
 
 import (
 	"context"
@@ -38,4 +38,8 @@ func (db *DB) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return errors.New("DB connection close timeout reached")
 	}
+}
+
+func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return db.db.QueryRowContext(ctx, query, args)
 }

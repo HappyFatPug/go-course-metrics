@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -12,9 +13,9 @@ import (
 )
 
 type MetricsRepository interface {
-	Find(mType, name string) (*models.Metrics, bool)
-	Save(m *models.Metrics) error
-	GetAll() []models.Metrics
+	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
+	Save(ctx context.Context, m *models.Metrics) error
+	GetAll(ctx context.Context) []models.Metrics
 }
 
 type AgentService struct {
@@ -36,32 +37,32 @@ func NewAgentService(repo MetricsRepository, client *Client, logger *slog.Logger
 	}
 }
 
-func (s *AgentService) saveCounter(name string, value int64) error {
+func (s *AgentService) saveCounter(ctx context.Context, name string, value int64) error {
 	fvalue := float64(value)
-	return s.repo.Save(&models.Metrics{ID: name, MType: models.Counter, Value: &fvalue})
+	return s.repo.Save(ctx, &models.Metrics{ID: name, MType: models.Counter, Value: &fvalue})
 }
 
-func (s *AgentService) saveGauge(name string, value float64) error {
-	return s.repo.Save(&models.Metrics{ID: name, MType: models.Gauge, Value: &value})
+func (s *AgentService) saveGauge(ctx context.Context, name string, value float64) error {
+	return s.repo.Save(ctx, &models.Metrics{ID: name, MType: models.Gauge, Value: &value})
 }
 
-func (s *AgentService) UpdateAll() {
-	if err := s.updateMemStatMetrics(); err != nil {
+func (s *AgentService) UpdateAll(ctx context.Context) {
+	if err := s.updateMemStatMetrics(ctx); err != nil {
 		s.logger.Error(err.Error())
 	}
 
-	err := s.incCounter("PollCount")
+	err := s.incCounter(ctx, "PollCount")
 	if err != nil {
 		s.logger.Error(err.Error())
 	}
-	err = s.saveGauge("RandomValue", rand.Float64())
+	err = s.saveGauge(ctx, "RandomValue", rand.Float64())
 	if err != nil {
 		s.logger.Error(err.Error())
 	}
 }
 
-func (s *AgentService) incCounter(name string) error {
-	metric, ok := s.readMetrics(models.Counter, name)
+func (s *AgentService) incCounter(ctx context.Context, name string) error {
+	metric, ok := s.readMetrics(ctx, models.Counter, name)
 	if !ok {
 		val := int64(0)
 		metric = &models.Metrics{
@@ -73,10 +74,10 @@ func (s *AgentService) incCounter(name string) error {
 
 	*metric.Delta += 1
 
-	return s.saveMetrics(metric)
+	return s.saveMetrics(ctx, metric)
 }
 
-func (s *AgentService) updateMemStatMetrics() error {
+func (s *AgentService) updateMemStatMetrics(ctx context.Context) error {
 	var memStat runtime.MemStats
 	runtime.ReadMemStats(&memStat)
 
@@ -98,7 +99,7 @@ func (s *AgentService) updateMemStatMetrics() error {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			value = float64(field.Int())
 		}
-		err := s.saveGauge(fieldName, value)
+		err := s.saveGauge(ctx, fieldName, value)
 		if err != nil {
 			return err
 		}
@@ -108,37 +109,37 @@ func (s *AgentService) updateMemStatMetrics() error {
 	return nil
 }
 
-func (s *AgentService) SendAll() {
-	s.SendMemStatMetrics()
+func (s *AgentService) SendAll(ctx context.Context) {
+	s.SendMemStatMetrics(ctx)
 
-	s.sendMetrics(models.Gauge, "RandomValue")
+	s.sendMetrics(ctx, models.Gauge, "RandomValue")
 
-	ok := s.sendMetrics(models.Counter, "PollCount")
+	ok := s.sendMetrics(ctx, models.Counter, "PollCount")
 	if ok {
-		s.saveCounter("PollCount", 0)
+		s.saveCounter(ctx, "PollCount", 0)
 	}
 }
 
-func (s *AgentService) SendMemStatMetrics() {
+func (s *AgentService) SendMemStatMetrics(ctx context.Context) {
 	for _, mName := range strings.Fields(s.memStatNamesToUpdate) {
-		s.sendMetrics(models.Gauge, mName)
+		s.sendMetrics(ctx, models.Gauge, mName)
 	}
 }
 
-func (s *AgentService) sendMetrics(mType, name string) bool {
-	m, ok := s.readMetrics(mType, name)
+func (s *AgentService) sendMetrics(ctx context.Context, mType, name string) bool {
+	m, ok := s.readMetrics(ctx, mType, name)
 	if !ok {
 		s.logger.Warn("Cannot read metrics", slog.String("ID", name))
 		return false
 	}
-	_, ok = s.client.postMetrics(m)
+	_, ok = s.client.postMetrics(ctx, m)
 	return ok
 }
 
-func (s *AgentService) readMetrics(mType string, name string) (*models.Metrics, bool) {
-	return s.repo.Find(mType, name)
+func (s *AgentService) readMetrics(ctx context.Context, mType string, name string) (*models.Metrics, bool) {
+	return s.repo.Find(ctx, mType, name)
 }
 
-func (s *AgentService) saveMetrics(m *models.Metrics) error {
-	return s.repo.Save(m)
+func (s *AgentService) saveMetrics(ctx context.Context, m *models.Metrics) error {
+	return s.repo.Save(ctx, m)
 }

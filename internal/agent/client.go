@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,7 +37,7 @@ func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
 	}
 }
 
-func (client *Client) postMetrics(m *models.Metrics) (*models.Metrics, bool) {
+func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*models.Metrics, bool) {
 	endpoint := fmt.Sprintf("%s://%s:%d/update/", client.scheme, client.host, client.port)
 
 	body, err := json.Marshal(m)
@@ -55,7 +56,7 @@ func (client *Client) postMetrics(m *models.Metrics) (*models.Metrics, bool) {
 			return nil, false
 		}
 
-		req, err = http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(cBody))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(cBody))
 		if err != nil {
 			client.logger.Error("build http request error", slog.String("msg", err.Error()))
 			return nil, false
@@ -66,7 +67,7 @@ func (client *Client) postMetrics(m *models.Metrics) (*models.Metrics, bool) {
 		req.Header.Set("Accept-Encoding", "gzip")
 
 	} else {
-		req, err = http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			client.logger.Error("build http request error", slog.String("msg", err.Error()))
 			return nil, false

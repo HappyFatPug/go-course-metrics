@@ -43,7 +43,7 @@ func main() {
 	app.Logger.Warn("Service stopped")
 }
 
-func worker(ctx context.Context, interval time.Duration, fun func()) {
+func worker(ctx context.Context, interval time.Duration, fun func(context.Context)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -52,7 +52,7 @@ func worker(ctx context.Context, interval time.Duration, fun func()) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			fun()
+			fun(ctx)
 		}
 	}
 }

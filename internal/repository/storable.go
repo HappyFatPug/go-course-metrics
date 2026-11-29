@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"context"
+
 	"github.com/HappyFatPug/go-course-metrics/internal/config"
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
 )
@@ -11,9 +13,9 @@ type Store interface {
 }
 
 type Repository interface {
-	Find(mType, name string) (*models.Metrics, bool)
-	Save(m *models.Metrics) error
-	GetAll() []models.Metrics
+	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
+	Save(ctx context.Context, m *models.Metrics) error
+	GetAll(ctx context.Context) []models.Metrics
 }
 
 type StorableMetricsRepository struct {
@@ -30,7 +32,7 @@ func NewStorableMetricsRepository(repo Repository, store Store, cfg *config.Stor
 	}
 
 	if cfg.Restore {
-		err := r.RestoreDump()
+		err := r.RestoreDump(context.Background())
 		if err != nil {
 			return nil, err
 		}
@@ -39,21 +41,21 @@ func NewStorableMetricsRepository(repo Repository, store Store, cfg *config.Stor
 	return &r, nil
 }
 
-func (r *StorableMetricsRepository) Save(m *models.Metrics) error {
-	err := r.Repository.Save(m)
+func (r *StorableMetricsRepository) Save(ctx context.Context, m *models.Metrics) error {
+	err := r.Repository.Save(ctx, m)
 	if err != nil {
 		return err
 	}
 
 	if r.Sync {
-		return r.CreateDump()
+		return r.CreateDump(ctx)
 	}
 
 	return nil
 }
 
-func (r *StorableMetricsRepository) CreateDump() error {
-	err := r.Dump(r.GetAll())
+func (r *StorableMetricsRepository) CreateDump(ctx context.Context) error {
+	err := r.Dump(r.GetAll(ctx))
 	if err != nil {
 		return err
 	}
@@ -61,13 +63,13 @@ func (r *StorableMetricsRepository) CreateDump() error {
 	return nil
 }
 
-func (r *StorableMetricsRepository) RestoreDump() error {
+func (r *StorableMetricsRepository) RestoreDump(ctx context.Context) error {
 	ms, err := r.ListStored()
 	if err != nil {
 		return err
 	}
 	for _, m := range ms {
-		err := r.Repository.Save(&m)
+		err := r.Repository.Save(ctx, &m)
 		if err != nil {
 			return err
 		}
