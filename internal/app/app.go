@@ -42,12 +42,12 @@ func ConfigureApp(debug bool, storeCfg *config.StoreConfig, dbCfg *config.DbConf
 	var db *database.DB
 	if dbCfg.DatabaseDSN != "" {
 		var err error
-		db, err = database.NewDB(dbCfg.DatabaseDSN)
+		db, err = database.NewDB(dbCfg.DatabaseDSN, logger)
 		if err != nil {
 			return nil, err
 		}
 
-		// repo = repository.NewPostgresMetricRepository(db, logger)
+		repo = repository.NewPostgresMetricRepository(db, logger)
 	} else {
 		repo = repository.NewInMemMetricsRepository()
 	}
