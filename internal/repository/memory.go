@@ -80,3 +80,25 @@ func (repo *InMemMetricsRepository) GetAll(_ context.Context) []models.Metrics {
 
 	return metrics
 }
+
+func (repo *InMemMetricsRepository) SaveUpdatePlural(ctx context.Context, metrics []models.Metrics) error {
+	repo.counterMu.Lock()
+	defer repo.counterMu.Unlock()
+	repo.gaugeMu.Lock()
+	defer repo.gaugeMu.Unlock()
+
+	for _, m := range metrics {
+		if m.MType == models.Counter {
+			ctrVal, ok := repo.counterBuf[m.ID]
+			if ok {
+				ctrVal += *m.Delta
+				m.Delta = &ctrVal
+			}
+
+			repo.counterBuf[m.ID] = *m.Delta
+		} else {
+			repo.gaugeBuf[m.ID] = *m.Value
+		}
+	}
+	return nil
+}

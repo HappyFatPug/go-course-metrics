@@ -37,6 +37,52 @@ func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
 	}
 }
 
+func (client *Client) postMetricsPlural(ctx context.Context, metrics []models.Metrics) error {
+	endpoint := fmt.Sprintf("%s://%s:%d/updates/", client.scheme, client.host, client.port)
+
+	body, err := json.Marshal(metrics)
+	if err != nil {
+		return err
+	}
+
+	var req *http.Request
+
+	if client.useGzip {
+		cBody, err := compress.Compress(body)
+
+		if err != nil {
+			return err
+		}
+
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(cBody))
+		if err != nil {
+			return err
+		}
+
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Encoding", "gzip")
+		req.Header.Set("Accept-Encoding", "gzip")
+
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := client.c.Do(req)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%d code received", resp.StatusCode)
+	}
+
+	defer resp.Body.Close()
+	return nil
+}
+
 func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*models.Metrics, bool) {
 	endpoint := fmt.Sprintf("%s://%s:%d/update/", client.scheme, client.host, client.port)
 

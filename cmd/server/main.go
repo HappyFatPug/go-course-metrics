@@ -40,6 +40,7 @@ func main() {
 	jsonRouter.Use(middleware.JSONRequired(app.Logger))
 	jsonRouter.HandleFunc("/value/", handler.GetMetricJSON(app.Service, app.Logger)).Methods("POST")
 	jsonRouter.HandleFunc("/update/", handler.UpdateMetricJSON(app.Service, app.Logger)).Methods("POST")
+	jsonRouter.HandleFunc("/updates/", handler.UpdateMetricPluralJSON(app.Service, app.Logger)).Methods("POST")
 
 	server := http.Server{
 		Addr: config.NetAddr.String(),

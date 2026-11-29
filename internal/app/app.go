@@ -23,8 +23,9 @@ type App struct {
 
 type Repository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
-	Save(ctx context.Context, m *models.Metrics) error
-	GetAll(ctx context.Context) []models.Metrics
+	Save(context.Context, *models.Metrics) error
+	GetAll(context.Context) []models.Metrics
+	SaveUpdatePlural(context.Context, []models.Metrics) error
 }
 
 func ConfigureApp(debug bool, storeCfg *config.StoreConfig, dbCfg *config.DbConfig) (*App, error) {

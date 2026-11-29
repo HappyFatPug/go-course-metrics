@@ -12,6 +12,7 @@ import (
 type MetricsRepository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
 	Save(ctx context.Context, m *models.Metrics) error
+	SaveUpdatePlural(ctx context.Context, ms []models.Metrics) error
 	GetAll(ctx context.Context) []models.Metrics
 }
 
@@ -121,4 +122,8 @@ func (s *MetricsService) GetMetric(ctx context.Context, mType, name string) (*mo
 
 func (s *MetricsService) GetAllMetrics(ctx context.Context) []models.Metrics {
 	return s.repo.GetAll(ctx)
+}
+
+func (s *MetricsService) UpdateMetricPlural(ctx context.Context, metrics []models.Metrics) error {
+	return s.repo.SaveUpdatePlural(ctx, metrics)
 }

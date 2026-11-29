@@ -65,3 +65,7 @@ func (db *DB) cleanQuery(query string) string {
 	r := strings.NewReplacer("\n", "", "\r", "", "\t", "")
 	return r.Replace(query)
 }
+
+func (db *DB) BeginTx(ctx context.Context) (*sql.Tx, error) {
+	return db.db.BeginTx(ctx, nil)
+}

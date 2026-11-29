@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -19,10 +20,22 @@ type Service interface {
 	UpdateMetric(ctx context.Context, m *models.Metrics) error
 	GetMetric(ctx context.Context, mType, name string) (*models.Metrics, bool)
 	GetAllMetrics(ctx context.Context) []models.Metrics
+	UpdateMetricPlural(context.Context, []models.Metrics) error
 }
 
 type DB interface {
 	PingContext(context.Context) error
+}
+
+func validateMetric(m *models.Metrics) error {
+	if (m.ID == "" || m.MType == "" || m.Value == nil && m.Delta == nil) ||
+		m.MType == models.Counter && m.Delta == nil ||
+		m.MType == models.Gauge && m.Value == nil {
+
+		return errors.New("metric validation failed")
+	}
+
+	return nil
 }
 
 func UpdateMetric(srv Service, logger *slog.Logger) http.HandlerFunc {
@@ -59,9 +72,7 @@ func UpdateMetricJSON(srv Service, logger *slog.Logger) http.HandlerFunc {
 			return
 		}
 
-		if (m.ID == "" || m.MType == "" || m.Value == nil && m.Delta == nil) ||
-			m.MType == models.Counter && m.Delta == nil ||
-			m.MType == models.Gauge && m.Value == nil {
+		if err := validateMetric(&m); err != nil {
 			JSONErrorRequestHelper(w, r, logger, http.StatusBadRequest)
 			return
 		}
@@ -82,6 +93,34 @@ func UpdateMetricJSON(srv Service, logger *slog.Logger) http.HandlerFunc {
 		w.Header().Set("content-type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		body.WriteTo(w)
+	}
+}
+
+func UpdateMetricPluralJSON(srv Service, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		metrics := make([]models.Metrics, 0)
+		dec := json.NewDecoder(r.Body)
+		if err := dec.Decode(&metrics); err != nil {
+			logger.Debug("JSON decode error", slog.String("msg", err.Error()))
+			JSONErrorRequestHelper(w, r, logger, http.StatusBadRequest)
+			return
+		}
+
+		for _, m := range metrics {
+			if err := validateMetric(&m); err != nil {
+				JSONErrorRequestHelper(w, r, logger, http.StatusBadRequest)
+				return
+			}
+		}
+
+		err := srv.UpdateMetricPlural(r.Context(), metrics)
+		if err != nil {
+			logger.Warn("UpdateMetric error", slog.String("msg", err.Error()))
+			JSONErrorRequestHelper(w, r, logger, http.StatusBadRequest)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
 	}
 }
 

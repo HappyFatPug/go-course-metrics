@@ -121,8 +121,22 @@ func (s *AgentService) SendAll(ctx context.Context) {
 }
 
 func (s *AgentService) SendMemStatMetrics(ctx context.Context) {
+	metrics := make([]models.Metrics, 0)
+
 	for _, mName := range strings.Fields(s.memStatNamesToUpdate) {
-		s.sendMetrics(ctx, models.Gauge, mName)
+		m, ok := s.readMetrics(ctx, models.Gauge, mName)
+		if !ok {
+			s.logger.Warn("read metric failed", slog.String("ID", mName))
+		}
+
+		metrics = append(metrics, *m)
+	}
+
+	if len(metrics) > 0 {
+		err := s.client.postMetricsPlural(ctx, metrics)
+		if err != nil {
+			s.logger.Warn("send metrics failed", slog.String("msg", err.Error()))
+		}
 	}
 }
 
