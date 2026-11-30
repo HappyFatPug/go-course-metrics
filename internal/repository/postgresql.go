@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HappyFatPug/go-course-metrics/internal/database"
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
 )
 
@@ -31,9 +32,16 @@ func (r *PostgresMetricRepository) Find(ctx context.Context, mType, name string)
 
 	query := "SELECT id, type, delta, value FROM metric where id=$1 and type=$2"
 
-	row := r.db.QueryRowContext(ctx, query, name, mType)
+	// row := r.db.QueryRowContext(ctx, query, name, mType)
 	var m models.Metrics
-	err := row.Scan(&m.ID, &m.MType, &m.Delta, &m.Value)
+	// err := row.Scan(&m.ID, &m.MType, &m.Delta, &m.Value)
+
+	_, err := database.WithRetry(ctx, 3, r.logger, func() (any, error) {
+		row := r.db.QueryRowContext(ctx, query, name, mType)
+		err := row.Scan(&m.ID, &m.MType, &m.Delta, &m.Value)
+		return nil, err
+	})
+
 	if err != nil {
 		r.logger.Warn("db query error", slog.String("msg", err.Error()))
 		return nil, false
@@ -125,5 +133,5 @@ func (r *PostgresMetricRepository) SaveUpdatePlural(ctx context.Context, metrics
 }
 
 func (r *PostgresMetricRepository) defaultTimeoutCtx(parent context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(parent, 1*time.Second)
+	return context.WithTimeout(parent, 10*time.Second)
 }

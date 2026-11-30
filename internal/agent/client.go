@@ -16,12 +16,13 @@ import (
 )
 
 type Client struct {
-	c       *http.Client
-	scheme  string
-	host    string
-	port    uint
-	logger  *slog.Logger
-	useGzip bool
+	c          *http.Client
+	scheme     string
+	host       string
+	port       uint
+	logger     *slog.Logger
+	useGzip    bool
+	maxRetries int
 }
 
 func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
@@ -32,8 +33,9 @@ func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
 		c: &http.Client{
 			Timeout: 1 * time.Second,
 		},
-		logger:  logger,
-		useGzip: config.UseGzip,
+		logger:     logger,
+		useGzip:    config.UseGzip,
+		maxRetries: 3,
 	}
 }
 
@@ -71,7 +73,7 @@ func (client *Client) postMetricsPlural(ctx context.Context, metrics []models.Me
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := client.c.Do(req)
+	resp, err := client.callRetry(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -83,13 +85,12 @@ func (client *Client) postMetricsPlural(ctx context.Context, metrics []models.Me
 	return nil
 }
 
-func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*models.Metrics, bool) {
+func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*models.Metrics, error) {
 	endpoint := fmt.Sprintf("%s://%s:%d/update/", client.scheme, client.host, client.port)
 
 	body, err := json.Marshal(m)
 	if err != nil {
-		client.logger.Error("JSON encode error", slog.String("msg", err.Error()))
-		return nil, false
+		return nil, err
 	}
 
 	var req *http.Request
@@ -98,14 +99,12 @@ func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*mode
 		cBody, err := compress.Compress(body)
 
 		if err != nil {
-			client.logger.Error("gzip encode error", slog.String("msg", err.Error()))
-			return nil, false
+			return nil, err
 		}
 
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(cBody))
 		if err != nil {
-			client.logger.Error("build http request error", slog.String("msg", err.Error()))
-			return nil, false
+			return nil, err
 		}
 
 		req.Header.Set("Content-Type", "application/json")
@@ -115,20 +114,18 @@ func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*mode
 	} else {
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
-			client.logger.Error("build http request error", slog.String("msg", err.Error()))
-			return nil, false
+			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := client.c.Do(req)
+	resp, err := client.callRetry(ctx, req)
+
 	if err != nil {
-		client.logger.Error("http error", slog.String("msg", err.Error()))
-		return nil, false
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		client.logger.Warn("Failed posting metrics", slog.String("URL", endpoint), slog.Int("code", resp.StatusCode))
-		return nil, false
+		return nil, err
 	}
 	client.logger.Debug("Metrics sent", slog.String("ID", m.ID), slog.Int("code", resp.StatusCode))
 
@@ -137,22 +134,62 @@ func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*mode
 	if resp.Header.Get("Content-Encoding") == "gzip" {
 		respBody, err = compress.Decompress(resp.Body)
 		if err != nil {
-			client.logger.Error("gzip encode error", slog.String("msg", err.Error()))
-			return nil, false
+			return nil, err
 		}
 	} else {
 		respBody, err = io.ReadAll(resp.Body)
 		if err != nil {
-			client.logger.Error("failed response read", slog.String("msg", err.Error()))
-			return nil, false
+			return nil, err
 		}
 	}
 
 	var respM models.Metrics
 	err = json.Unmarshal(respBody, &respM)
 	if err != nil {
-		client.logger.Error("JSON decode error", slog.String("msg", err.Error()))
-		return nil, false
+		return nil, err
 	}
-	return &respM, true
+	return &respM, nil
+}
+
+func (client *Client) callRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
+	classifier := NewAgentClientErrorClassifier()
+	delay := 1 * time.Second
+	var lastErr error
+
+	for retry := 0; retry < client.maxRetries; retry++ {
+		resp, err := client.c.Do(req)
+		if err == nil {
+			return resp, nil
+		}
+		if classifier.Classify(err) == Retriable {
+			client.logger.Warn("http request error",
+				slog.String("msg", err.Error()),
+				slog.String("url", req.URL.String()),
+				slog.String("retry_delay", delay.String()))
+
+			nBody, getBodyErr := req.GetBody()
+			if getBodyErr != nil {
+				return nil, getBodyErr
+			}
+			req.Body = nBody
+
+			lastErr = err
+			timer := time.NewTimer(delay)
+
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+				delay += 2 * time.Second
+			}
+		} else {
+			return resp, err
+		}
+	}
+
+	client.logger.Warn("max retries reached",
+		slog.String("url", req.URL.String()),
+		slog.String("msg", lastErr.Error()))
+	return nil, lastErr
 }

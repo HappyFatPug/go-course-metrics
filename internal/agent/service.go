@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
+	"golang.org/x/sync/errgroup"
 )
 
 type MetricsRepository interface {
@@ -110,44 +112,49 @@ func (s *AgentService) updateMemStatMetrics(ctx context.Context) error {
 }
 
 func (s *AgentService) SendAll(ctx context.Context) {
-	s.SendMemStatMetrics(ctx)
+	g, ctx := errgroup.WithContext(ctx)
 
-	s.sendMetrics(ctx, models.Gauge, "RandomValue")
-
-	ok := s.sendMetrics(ctx, models.Counter, "PollCount")
-	if ok {
-		s.saveCounter(ctx, "PollCount", 0)
+	g.Go(func() error {
+		return s.SendMemStatMetrics(ctx)
+	})
+	g.Go(func() error {
+		return s.sendMetrics(ctx, models.Gauge, "RandomValue")
+	})
+	g.Go(func() error {
+		return s.sendMetrics(ctx, models.Counter, "PollCount")
+	})
+	if err := g.Wait(); err != nil {
+		s.logger.Error("send metrics failed", slog.String("msg", err.Error()))
 	}
 }
 
-func (s *AgentService) SendMemStatMetrics(ctx context.Context) {
+func (s *AgentService) SendMemStatMetrics(ctx context.Context) error {
 	metrics := make([]models.Metrics, 0)
 
 	for _, mName := range strings.Fields(s.memStatNamesToUpdate) {
 		m, ok := s.readMetrics(ctx, models.Gauge, mName)
-		if !ok {
+		if ok {
+			metrics = append(metrics, *m)
+		} else {
 			s.logger.Warn("read metric failed", slog.String("ID", mName))
 		}
-
-		metrics = append(metrics, *m)
 	}
 
 	if len(metrics) > 0 {
-		err := s.client.postMetricsPlural(ctx, metrics)
-		if err != nil {
-			s.logger.Warn("send metrics failed", slog.String("msg", err.Error()))
-		}
+		return s.client.postMetricsPlural(ctx, metrics)
+	} else {
+		return errors.New("no metrics to send")
 	}
 }
 
-func (s *AgentService) sendMetrics(ctx context.Context, mType, name string) bool {
+func (s *AgentService) sendMetrics(ctx context.Context, mType, name string) error {
 	m, ok := s.readMetrics(ctx, mType, name)
 	if !ok {
 		s.logger.Warn("Cannot read metrics", slog.String("ID", name))
-		return false
+		return fmt.Errorf("cannot read metrics %s %s", mType, name)
 	}
-	_, ok = s.client.postMetrics(ctx, m)
-	return ok
+	_, err := s.client.postMetrics(ctx, m)
+	return err
 }
 
 func (s *AgentService) readMetrics(ctx context.Context, mType string, name string) (*models.Metrics, bool) {
