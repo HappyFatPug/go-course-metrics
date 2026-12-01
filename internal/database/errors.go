@@ -2,7 +2,6 @@ package database
 
 import (
 	"errors"
-	"fmt"
 	"syscall"
 
 	"github.com/jackc/pgerrcode"
@@ -29,13 +28,11 @@ func (c *PostgresErrorClassifier) Classify(err error) PGErrorClassification {
 
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		fmt.Println("ERROR IS!")
 		return ClassifyPgError(pgErr)
 	} else if errors.Is(err, syscall.ECONNREFUSED) {
 		return Retriable
 	}
 
-	fmt.Println("ERROR IS NOT!")
 	return NonRetriable
 }
 

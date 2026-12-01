@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4"
+	"github.com/golang-migrate/migrate/v4/database/postgres"
+	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -21,6 +23,20 @@ type DB struct {
 func NewDB(connStr string, logger *slog.Logger) (*DB, error) {
 	db, err := sql.Open("pgx", connStr)
 	if err != nil {
+		return nil, err
+	}
+
+	driver, err := postgres.WithInstance(db, &postgres.Config{})
+	if err != nil {
+		return nil, err
+	}
+
+	m, err := migrate.NewWithDatabaseInstance("file://migrations", "postgres", driver)
+	if err != nil {
+		return nil, err
+	}
+	err = m.Up()
+	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return nil, err
 	}
 
@@ -103,7 +119,6 @@ func WithRetry[T any](ctx context.Context, maxRetries int, logger *slog.Logger, 
 			return resp, nil
 		}
 		if classifier.Classify(err) == Retriable {
-			fmt.Println("RETRY")
 			logger.Warn("db error",
 				slog.String("msg", err.Error()),
 				slog.String("retry_delay", delay.String()))
@@ -120,7 +135,6 @@ func WithRetry[T any](ctx context.Context, maxRetries int, logger *slog.Logger, 
 			}
 		} else {
 
-			fmt.Println("NO RETRY")
 			return resp, err
 		}
 	}

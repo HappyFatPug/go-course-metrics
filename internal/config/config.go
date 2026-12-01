@@ -50,6 +50,10 @@ func GetServerConfig() *ServerConfig {
 		log.Fatal(err)
 	}
 
+	if config.DBCfg.DatabaseDSN != "" {
+		config.StoreCfg.FileStoragePath = ""
+	}
+
 	return &config
 }
 
