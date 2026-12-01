@@ -156,6 +156,10 @@ func (client *Client) callRetry(ctx context.Context, req *http.Request) (*http.R
 	delay := 1 * time.Second
 	var lastErr error
 
+	if client.maxRetries == 0 {
+		return client.c.Do(req)
+	}
+
 	for retry := 0; retry < client.maxRetries; retry++ {
 		resp, err := client.c.Do(req)
 		if err == nil {
