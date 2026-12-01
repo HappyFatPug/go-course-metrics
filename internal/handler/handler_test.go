@@ -24,7 +24,7 @@ import (
 )
 
 func getTestApp() (*app.App, error) {
-	return app.ConfigureApp(false, &config.StoreConfig{}, &config.DbConfig{})
+	return app.ConfigureApp(false, &config.StoreConfig{}, &config.DBConfig{})
 }
 
 func TestUpdateMetricHandler(t *testing.T) {

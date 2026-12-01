@@ -28,7 +28,7 @@ type Repository interface {
 	SaveUpdatePlural(context.Context, []models.Metrics) error
 }
 
-func ConfigureApp(debug bool, storeCfg *config.StoreConfig, dbCfg *config.DbConfig) (*App, error) {
+func ConfigureApp(debug bool, storeCfg *config.StoreConfig, dbCfg *config.DBConfig) (*App, error) {
 	var lLevel slog.Leveler = slog.LevelInfo
 	if debug {
 		lLevel = slog.LevelDebug

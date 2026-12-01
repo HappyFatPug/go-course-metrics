@@ -8,7 +8,7 @@ import (
 	"github.com/caarlos0/env/v6"
 )
 
-type DbConfig struct {
+type DBConfig struct {
 	DatabaseDSN string `env:"DATABASE_DSN"`
 }
 
@@ -21,7 +21,7 @@ type StoreConfig struct {
 type ServerConfig struct {
 	NetAddr  flags.NetAddress `env:"ADDRESS"`
 	StoreCfg *StoreConfig
-	DBCfg    *DbConfig
+	DBCfg    *DBConfig
 	Debug    bool
 }
 
@@ -32,7 +32,7 @@ func GetServerConfig() *ServerConfig {
 			Port: 8080,
 		},
 		StoreCfg: &StoreConfig{},
-		DBCfg:    &DbConfig{},
+		DBCfg:    &DBConfig{},
 	}
 	flag.BoolVar(&config.Debug, "debug", false, "Debug mode")
 	flag.Var(&config.NetAddr, "a", "Net address host:port")
