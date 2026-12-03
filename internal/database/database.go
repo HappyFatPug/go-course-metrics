@@ -14,10 +14,20 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
+type DBConnection interface {
+	PingContext(context.Context) error
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	Close() error
+}
+
 type DB struct {
-	db         *sql.DB
+	db         DBConnection
 	logger     *slog.Logger
 	maxRetries int
+	baseDelay  time.Duration
 }
 
 func NewDB(connStr string, logger *slog.Logger) (*DB, error) {
@@ -40,7 +50,12 @@ func NewDB(connStr string, logger *slog.Logger) (*DB, error) {
 		return nil, err
 	}
 
-	return &DB{db, logger, 3}, nil
+	return &DB{
+		db:         db,
+		logger:     logger,
+		maxRetries: 3,
+		baseDelay:  1 * time.Second,
+	}, nil
 }
 
 func (db *DB) Close(ctx context.Context) error {
@@ -59,8 +74,8 @@ func (db *DB) Close(ctx context.Context) error {
 }
 
 func (db *DB) PingContext(ctx context.Context) error {
-	_, err := WithRetry(ctx, db.maxRetries, db.logger,
-		func() (*sql.Tx, error) {
+	_, err := WithRetry(ctx, db.maxRetries, db.baseDelay, db.logger,
+		func() (*any, error) {
 			return nil, db.db.PingContext(ctx)
 		},
 	)
@@ -70,7 +85,7 @@ func (db *DB) PingContext(ctx context.Context) error {
 func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	query = db.cleanQuery(query)
 
-	return WithRetry(ctx, db.maxRetries, db.logger,
+	return WithRetry(ctx, db.maxRetries, db.baseDelay, db.logger,
 		func() (sql.Result, error) {
 			db.logger.Debug("sql", slog.String("query", query), slog.Any("args", args))
 			return db.db.ExecContext(ctx, query, args...)
@@ -87,7 +102,7 @@ func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *s
 func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	query = db.cleanQuery(query)
 
-	return WithRetry(ctx, db.maxRetries, db.logger,
+	return WithRetry(ctx, db.maxRetries, db.baseDelay, db.logger,
 		func() (*sql.Rows, error) {
 			db.logger.Debug("sql", slog.String("query", query), slog.Any("args", args))
 			return db.db.QueryContext(ctx, query, args...)
@@ -96,7 +111,7 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql
 }
 
 func (db *DB) BeginTx(ctx context.Context) (*sql.Tx, error) {
-	return WithRetry(ctx, db.maxRetries, db.logger,
+	return WithRetry(ctx, db.maxRetries, db.baseDelay, db.logger,
 		func() (*sql.Tx, error) {
 			return db.db.BeginTx(ctx, nil)
 		},
@@ -108,38 +123,43 @@ func (db *DB) cleanQuery(query string) string {
 	return r.Replace(query)
 }
 
-func WithRetry[T any](ctx context.Context, maxRetries int, logger *slog.Logger, fn func() (T, error)) (T, error) {
+func WithRetry[T any](
+	ctx context.Context,
+	maxRetries int,
+	baseDelay time.Duration,
+	logger *slog.Logger,
+	fn func() (T, error),
+) (T, error) {
+	var zero T
+
 	classifier := NewPostgresErrorClassifier()
-	delay := 1 * time.Second
 	var lastErr error
 
-	for retry := 0; retry < maxRetries; retry++ {
+	for retry := 0; retry <= maxRetries; retry++ {
 		resp, err := fn()
 		if err == nil {
 			return resp, nil
 		}
-		if classifier.Classify(err) == Retriable {
+		lastErr = err
+
+		if classifier.Classify(err) == NonRetriable || maxRetries == 0 {
+			return zero, err
+		} else if retry < maxRetries {
+			delay := baseDelay * time.Duration(1+2*retry)
 			logger.Warn("db error",
 				slog.String("msg", err.Error()),
 				slog.String("retry_delay", delay.String()))
 
-			lastErr = err
 			timer := time.NewTimer(delay)
-
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return resp, ctx.Err()
+				return zero, ctx.Err()
 			case <-timer.C:
-				delay += 2 * time.Second
 			}
-		} else {
-
-			return resp, err
 		}
 	}
 
 	logger.Warn("max retries reached", slog.String("msg", lastErr.Error()))
-	var zero T
 	return zero, lastErr
 }

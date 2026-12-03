@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -92,6 +95,109 @@ func TestPostMetrics(t *testing.T) {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestRetry(t *testing.T) {
+	testCases := []struct {
+		name         string
+		success      bool
+		retries      int
+		retryDelay   time.Duration
+		clientTimout time.Duration
+		successAfter int
+	}{
+		{
+			name:    "ok",
+			success: true,
+		},
+		{
+			name:         "fail by timeout",
+			success:      false,
+			retries:      3,
+			retryDelay:   10 * time.Millisecond,
+			clientTimout: 5 * time.Millisecond,
+		},
+		{
+			name:         "ok after retries",
+			success:      false,
+			retries:      10,
+			retryDelay:   10 * time.Millisecond,
+			clientTimout: 5 * time.Millisecond,
+			successAfter: 3,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			counter := 0
+			var handler http.Handler
+			if test.success {
+				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					counter++
+				})
+			} else if test.successAfter == 0 {
+				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					counter++
+					<-r.Context().Done()
+				})
+			} else {
+				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					counter++
+					if counter <= test.successAfter {
+						<-r.Context().Done()
+					}
+				})
+			}
+
+			srv := httptest.NewServer(handler)
+			defer srv.Close()
+
+			client := &http.Client{
+				Timeout: test.clientTimout,
+			}
+
+			parsedTestURL, err := url.Parse(srv.URL)
+			require.NoError(t, err)
+
+			port, err := strconv.ParseUint(parsedTestURL.Port(), 10, 64)
+			require.NoError(t, err)
+
+			agentClient := Client{
+				c:          client,
+				scheme:     parsedTestURL.Scheme,
+				host:       parsedTestURL.Hostname(),
+				port:       uint(port),
+				logger:     slog.Default(),
+				maxRetries: test.retries,
+				baseDelay:  test.retryDelay,
+			}
+
+			request, err := http.NewRequest(http.MethodGet, srv.URL, bytes.NewReader(nil))
+			assert.NoError(t, err)
+
+			start := time.Now()
+			resp, err := agentClient.callRetry(t.Context(), request)
+			duration := time.Since(start)
+
+			if test.success {
+				assert.NoError(t, err)
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+			} else if test.successAfter == 0 {
+				need_duration := test.retryDelay * time.Duration(test.retries+(test.retries*(test.retries+1))/2)
+
+				assert.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, test.retries+1, counter)
+				assert.GreaterOrEqual(t, duration, need_duration)
+			} else {
+				need_duration := test.retryDelay * time.Duration(test.successAfter+(test.successAfter*(test.successAfter+1))/2)
+
+				assert.NoError(t, err)
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, test.successAfter+1, counter)
+				assert.GreaterOrEqual(t, duration, need_duration)
 			}
 		})
 	}

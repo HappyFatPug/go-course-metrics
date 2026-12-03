@@ -23,6 +23,7 @@ type Client struct {
 	logger     *slog.Logger
 	useGzip    bool
 	maxRetries int
+	baseDelay  time.Duration
 }
 
 func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
@@ -36,6 +37,7 @@ func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
 		logger:     logger,
 		useGzip:    config.UseGzip,
 		maxRetries: 3,
+		baseDelay:  1 * time.Second,
 	}
 }
 
@@ -153,19 +155,19 @@ func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*mode
 
 func (client *Client) callRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
 	classifier := NewAgentClientErrorClassifier()
-	delay := 1 * time.Second
 	var lastErr error
 
-	if client.maxRetries == 0 {
-		return client.c.Do(req)
-	}
-
-	for retry := 0; retry < client.maxRetries; retry++ {
+	for retry := 0; retry <= client.maxRetries; retry++ {
 		resp, err := client.c.Do(req)
 		if err == nil {
 			return resp, nil
 		}
-		if classifier.Classify(err) == Retriable {
+		lastErr = err
+
+		if classifier.Classify(err) == NonRetriable || client.maxRetries == 0 {
+			return nil, err
+		} else {
+			delay := client.baseDelay * time.Duration(1+2*retry)
 			client.logger.Warn("http request error",
 				slog.String("msg", err.Error()),
 				slog.String("url", req.URL.String()),
@@ -177,18 +179,13 @@ func (client *Client) callRetry(ctx context.Context, req *http.Request) (*http.R
 			}
 			req.Body = nBody
 
-			lastErr = err
 			timer := time.NewTimer(delay)
-
 			select {
 			case <-ctx.Done():
 				timer.Stop()
 				return nil, ctx.Err()
 			case <-timer.C:
-				delay += 2 * time.Second
 			}
-		} else {
-			return resp, err
 		}
 	}
 

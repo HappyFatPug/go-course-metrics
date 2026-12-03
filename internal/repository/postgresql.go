@@ -34,7 +34,7 @@ func (r *PostgresMetricRepository) Find(ctx context.Context, mType, name string)
 
 	var m models.Metrics
 
-	_, err := database.WithRetry(ctx, 3, r.logger, func() (any, error) {
+	_, err := database.WithRetry(ctx, 3, 1*time.Second, r.logger, func() (any, error) {
 		row := r.db.QueryRowContext(ctx, query, name, mType)
 		err := row.Scan(&m.ID, &m.MType, &m.Delta, &m.Value)
 		return nil, err
