@@ -23,7 +23,7 @@ type App struct {
 
 type Repository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
-	Save(context.Context, *models.Metrics) error
+	SaveUpdate(context.Context, *models.Metrics) error
 	GetAll(context.Context) []models.Metrics
 	SaveUpdatePlural(context.Context, []models.Metrics) error
 }
@@ -35,7 +35,6 @@ func ConfigureApp(debug bool, storeCfg *config.StoreConfig, dbCfg *config.DBConf
 	}
 	logger := logger.ConfigureLogger(lLevel)
 
-	// memRepo := repository.NewInMemMetricsRepository()
 	store := store.NewMetricsStore(storeCfg.FileStoragePath, logger)
 
 	var repo Repository

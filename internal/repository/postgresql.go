@@ -32,9 +32,7 @@ func (r *PostgresMetricRepository) Find(ctx context.Context, mType, name string)
 
 	query := "SELECT id, type, delta, value FROM metric where id=$1 and type=$2"
 
-	// row := r.db.QueryRowContext(ctx, query, name, mType)
 	var m models.Metrics
-	// err := row.Scan(&m.ID, &m.MType, &m.Delta, &m.Value)
 
 	_, err := database.WithRetry(ctx, 3, r.logger, func() (any, error) {
 		row := r.db.QueryRowContext(ctx, query, name, mType)
@@ -49,7 +47,7 @@ func (r *PostgresMetricRepository) Find(ctx context.Context, mType, name string)
 	return &m, true
 }
 
-func (r *PostgresMetricRepository) Save(ctx context.Context, m *models.Metrics) error {
+func (r *PostgresMetricRepository) SaveUpdate(ctx context.Context, m *models.Metrics) error {
 	ctx, cancel := r.defaultTimeoutCtx(ctx)
 	defer cancel()
 
@@ -57,7 +55,7 @@ func (r *PostgresMetricRepository) Save(ctx context.Context, m *models.Metrics) 
 				VALUES ($1, $2, $3, $4) 
 				ON CONFLICT (id, type) 
 				DO UPDATE SET 
-					delta = $3,
+					delta = metric.delta + EXCLUDED.delta,
 					value = $4`
 
 	_, err := r.db.ExecContext(ctx, query, m.ID, m.MType, m.Delta, m.Value)

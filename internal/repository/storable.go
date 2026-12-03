@@ -14,7 +14,7 @@ type Store interface {
 
 type Repository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
-	Save(context.Context, *models.Metrics) error
+	SaveUpdate(context.Context, *models.Metrics) error
 	GetAll(context.Context) []models.Metrics
 	SaveUpdatePlural(context.Context, []models.Metrics) error
 }
@@ -43,7 +43,7 @@ func NewStorableMetricsRepository(repo Repository, store Store, cfg *config.Stor
 }
 
 func (r *StorableMetricsRepository) Save(ctx context.Context, m *models.Metrics) error {
-	err := r.Repository.Save(ctx, m)
+	err := r.Repository.SaveUpdate(ctx, m)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (r *StorableMetricsRepository) RestoreDump(ctx context.Context) error {
 		return err
 	}
 	for _, m := range ms {
-		err := r.Repository.Save(ctx, &m)
+		err := r.Repository.SaveUpdate(ctx, &m)
 		if err != nil {
 			return err
 		}

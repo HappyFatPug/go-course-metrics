@@ -42,7 +42,7 @@ func (repo *InMemMetricsRepository) Find(_ context.Context, mType, name string) 
 	return nil, false
 }
 
-func (repo *InMemMetricsRepository) Save(_ context.Context, m *models.Metrics) error {
+func (repo *InMemMetricsRepository) SaveUpdate(_ context.Context, m *models.Metrics) error {
 	if m.Value == nil && m.MType == models.Gauge ||
 		m.Delta == nil && m.MType == models.Counter {
 		return errors.New("value is undefined")
@@ -51,7 +51,7 @@ func (repo *InMemMetricsRepository) Save(_ context.Context, m *models.Metrics) e
 	case models.Counter:
 		repo.counterMu.Lock()
 		defer repo.counterMu.Unlock()
-		repo.counterBuf[m.ID] = *m.Delta
+		repo.counterBuf[m.ID] += *m.Delta
 
 	case models.Gauge:
 		repo.gaugeMu.Lock()
@@ -101,4 +101,20 @@ func (repo *InMemMetricsRepository) SaveUpdatePlural(ctx context.Context, metric
 		}
 	}
 	return nil
+}
+
+func (repo *InMemMetricsRepository) Delete(_ context.Context, m *models.Metrics) error {
+	switch m.MType {
+	case models.Counter:
+		repo.counterMu.Lock()
+		defer repo.counterMu.Unlock()
+		delete(repo.counterBuf, m.ID)
+		return nil
+	case models.Gauge:
+		repo.gaugeMu.Lock()
+		defer repo.gaugeMu.Unlock()
+		delete(repo.gaugeBuf, m.ID)
+		return nil
+	}
+	return errors.New("wrong type")
 }

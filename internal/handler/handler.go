@@ -28,7 +28,8 @@ type DB interface {
 }
 
 func validateMetric(m *models.Metrics) error {
-	if (m.ID == "" || m.MType == "" || m.Value == nil && m.Delta == nil) ||
+	if m.ID == "" ||
+		m.MType != models.Counter && m.MType != models.Gauge ||
 		m.MType == models.Counter && m.Delta == nil ||
 		m.MType == models.Gauge && m.Value == nil {
 

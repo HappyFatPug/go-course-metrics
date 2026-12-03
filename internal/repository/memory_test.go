@@ -38,9 +38,9 @@ func TestInMemMetricsRepositorySave(t *testing.T) {
 			repo := NewInMemMetricsRepository()
 
 			if test.wantError {
-				assert.Error(t, repo.Save(t.Context(), test.m))
+				assert.Error(t, repo.SaveUpdate(t.Context(), test.m))
 			} else {
-				assert.NoError(t, repo.Save(t.Context(), test.m))
+				assert.NoError(t, repo.SaveUpdate(t.Context(), test.m))
 			}
 		})
 	}
@@ -77,9 +77,9 @@ func TestInMemMetricsRepositoryFind(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			repo := NewInMemMetricsRepository()
 			var testCounterValue int64 = 11
-			repo.Save(t.Context(), &models.Metrics{ID: "testCounter", MType: models.Counter, Delta: &testCounterValue})
+			repo.SaveUpdate(t.Context(), &models.Metrics{ID: "testCounter", MType: models.Counter, Delta: &testCounterValue})
 			var testGaugeValue = 44.33
-			repo.Save(t.Context(), &models.Metrics{ID: "testGauge", MType: models.Gauge, Value: &testGaugeValue})
+			repo.SaveUpdate(t.Context(), &models.Metrics{ID: "testGauge", MType: models.Gauge, Value: &testGaugeValue})
 
 			_, found := repo.Find(t.Context(), test.mType, test.mName)
 			assert.Equal(t, test.wantFind, found)
@@ -91,9 +91,9 @@ func TestInMemMetricsRepositoryGetAll(t *testing.T) {
 	repo := NewInMemMetricsRepository()
 
 	var testCounterValue int64 = 11
-	repo.Save(t.Context(), &models.Metrics{ID: "testCounter", MType: models.Counter, Delta: &testCounterValue})
+	repo.SaveUpdate(t.Context(), &models.Metrics{ID: "testCounter", MType: models.Counter, Delta: &testCounterValue})
 	var testGaugeValue = 44.33
-	repo.Save(t.Context(), &models.Metrics{ID: "testGauge", MType: models.Gauge, Value: &testGaugeValue})
+	repo.SaveUpdate(t.Context(), &models.Metrics{ID: "testGauge", MType: models.Gauge, Value: &testGaugeValue})
 
 	metrics := repo.GetAll(t.Context())
 

@@ -11,7 +11,7 @@ import (
 
 type MetricsRepository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
-	Save(ctx context.Context, m *models.Metrics) error
+	SaveUpdate(ctx context.Context, m *models.Metrics) error
 	SaveUpdatePlural(ctx context.Context, ms []models.Metrics) error
 	GetAll(ctx context.Context) []models.Metrics
 }
@@ -83,37 +83,23 @@ func (s *MetricsService) updateCounter(ctx context.Context, updateData *models.M
 		return errors.New("wrong type")
 	}
 
-	dbMetrics := s.getOrCreateMetric(ctx, models.Counter, updateData.ID)
-	if dbMetrics.Delta != nil {
-		*updateData.Delta += *dbMetrics.Delta
-	}
-	dbMetrics.Delta = updateData.Delta
-
-	err := s.repo.Save(ctx, dbMetrics)
+	err := s.repo.SaveUpdate(ctx, updateData)
 	if err != nil {
 		return err
 	}
-	s.logger.Debug("Metric updated", slog.String("mType", models.Counter), slog.String("ID", dbMetrics.ID),
-		slog.Int64("value", *dbMetrics.Delta))
+	s.logger.Debug("Metric updated", slog.String("mType", models.Counter), slog.String("ID", updateData.ID),
+		slog.Int64("delta", *updateData.Delta))
 	return nil
 }
 
 func (s *MetricsService) updateGauge(ctx context.Context, updateData *models.Metrics) error {
-	err := s.repo.Save(ctx, updateData)
+	err := s.repo.SaveUpdate(ctx, updateData)
 	if err != nil {
 		return err
 	}
 	s.logger.Debug("Metric updated", slog.String("mType", models.Gauge), slog.String("ID", updateData.ID),
 		slog.Float64("value", *updateData.Value))
 	return nil
-}
-
-func (s *MetricsService) getOrCreateMetric(ctx context.Context, mType, name string) *models.Metrics {
-	metrics, ok := s.repo.Find(ctx, mType, name)
-	if !ok {
-		return &models.Metrics{ID: name, MType: mType}
-	}
-	return metrics
 }
 
 func (s *MetricsService) GetMetric(ctx context.Context, mType, name string) (*models.Metrics, bool) {
