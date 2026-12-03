@@ -182,22 +182,27 @@ func TestRetry(t *testing.T) {
 			resp, err := agentClient.callRetry(t.Context(), request)
 			duration := time.Since(start)
 
+			if resp != nil {
+				defer resp.Body.Close()
+			}
+
 			if test.success {
 				assert.NoError(t, err)
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
+
 			} else if test.successAfter == 0 {
-				need_duration := test.retryDelay * time.Duration(test.retries+(test.retries*(test.retries+1))/2)
+				minDuration := test.retryDelay * time.Duration(test.retries+(test.retries*(test.retries+1))/2)
 
 				assert.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, test.retries+1, counter)
-				assert.GreaterOrEqual(t, duration, need_duration)
+				assert.GreaterOrEqual(t, duration, minDuration)
 			} else {
-				need_duration := test.retryDelay * time.Duration(test.successAfter+(test.successAfter*(test.successAfter+1))/2)
+				minDuration := test.retryDelay * time.Duration(test.successAfter+(test.successAfter*(test.successAfter+1))/2)
 
 				assert.NoError(t, err)
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				assert.Equal(t, test.successAfter+1, counter)
-				assert.GreaterOrEqual(t, duration, need_duration)
+				assert.GreaterOrEqual(t, duration, minDuration)
 			}
 		})
 	}

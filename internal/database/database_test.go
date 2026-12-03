@@ -66,15 +66,15 @@ func TestRetry(t *testing.T) {
 			if test.dbConnOK {
 				assert.NoError(t, err)
 			} else if test.successAfter == 0 {
-				need_duration := test.retryDelay * time.Duration(test.retries+(test.retries*(test.retries+1))/2)
+				minDuration := test.retryDelay * time.Duration(test.retries+(test.retries*(test.retries+1))/2)
 
 				assert.Error(t, err)
-				assert.GreaterOrEqual(t, duration, need_duration)
+				assert.GreaterOrEqual(t, duration, minDuration)
 			} else {
-				need_duration := test.retryDelay * time.Duration(test.successAfter+(test.successAfter*(test.successAfter+1))/2)
+				minDuration := test.retryDelay * time.Duration(test.successAfter+(test.successAfter*(test.successAfter+1))/2)
 
 				assert.NoError(t, err)
-				assert.GreaterOrEqual(t, duration, need_duration)
+				assert.GreaterOrEqual(t, duration, minDuration)
 			}
 		})
 	}
