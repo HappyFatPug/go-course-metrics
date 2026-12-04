@@ -21,7 +21,7 @@ import (
 func main() {
 	config := config.GetServerConfig()
 
-	app, err := app.ConfigureApp(config.Debug, config.StoreCfg)
+	app, err := app.ConfigureApp(config.Debug, config.StoreCfg, config.DBCfg)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -32,10 +32,15 @@ func main() {
 	router.HandleFunc("/update/{type}/{name}/{value}", handler.UpdateMetric(app.Service, app.Logger)).Methods("POST")
 	router.HandleFunc("/value/{type}/{name}", handler.GetMetric(app.Service)).Methods("GET")
 
+	if config.DBCfg.DatabaseDSN != "" {
+		router.HandleFunc("/ping", handler.DBPing(app.DB, app.Logger)).Methods("GET")
+	}
+
 	jsonRouter := router.PathPrefix("").Subrouter()
 	jsonRouter.Use(middleware.JSONRequired(app.Logger))
 	jsonRouter.HandleFunc("/value/", handler.GetMetricJSON(app.Service, app.Logger)).Methods("POST")
 	jsonRouter.HandleFunc("/update/", handler.UpdateMetricJSON(app.Service, app.Logger)).Methods("POST")
+	jsonRouter.HandleFunc("/updates/", handler.UpdateMetricPluralJSON(app.Service, app.Logger)).Methods("POST")
 
 	server := http.Server{
 		Addr: config.NetAddr.String(),
@@ -73,13 +78,13 @@ func main() {
 				select {
 				case <-ctx.Done():
 					app.Logger.Info("Dumper: shutdown signal received")
-					err := app.Repository.CreateDump()
+					err := app.Repository.CreateDump(ctx)
 					if err != nil {
 						app.Logger.Error("dump file create error", slog.String("error", err.Error()))
 					}
 					return
 				case <-ticker.C:
-					err := app.Repository.CreateDump()
+					err := app.Repository.CreateDump(ctx)
 					if err != nil {
 						app.Logger.Error("dump file create error", slog.String("error", err.Error()))
 					}
@@ -97,6 +102,17 @@ func main() {
 		app.Logger.Error("Server forced to shutdown", slog.String("error", err.Error()))
 	} else {
 		app.Logger.Warn("Server stopped")
+	}
+
+	if config.DBCfg.DatabaseDSN != "" {
+		dbShutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := app.DB.Close(dbShutdownCtx); err != nil {
+			app.Logger.Error("DB close error", slog.String("error", err.Error()))
+		} else {
+			app.Logger.Warn("DB connection closed")
+		}
 	}
 
 	wg.Wait()
