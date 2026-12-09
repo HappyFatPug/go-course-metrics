@@ -3,7 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -203,6 +207,75 @@ func TestRetry(t *testing.T) {
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				assert.Equal(t, test.successAfter+1, counter)
 				assert.GreaterOrEqual(t, duration, minDuration)
+			}
+		})
+	}
+}
+
+func TestHashSign(t *testing.T) {
+	testCases := []struct {
+		name      string
+		secretKey string
+		clientKey string
+		body      string
+		success   bool
+	}{
+		{
+			name:      "ok",
+			secretKey: "secret",
+			clientKey: "secret",
+			body:      "test body",
+			success:   true,
+		},
+		{
+			name:      "fail",
+			secretKey: "secret",
+			clientKey: "othersecret",
+			body:      "test body",
+			success:   false,
+		},
+		{
+			name: "ok, no hash",
+			body: "test body",
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			agentClient := Client{
+				logger:    slog.Default(),
+				secretKey: test.clientKey,
+			}
+
+			request, err := http.NewRequest(http.MethodGet, "", bytes.NewReader([]byte(test.body)))
+			assert.NoError(t, err)
+
+			err = agentClient.signBody(request, []byte(test.body))
+			require.NoError(t, err)
+
+			sign := request.Header.Get("HashSHA256")
+			if test.secretKey != "" {
+				assert.True(t, sign != "")
+
+				hexSign, err := hex.DecodeString(sign)
+				require.NoError(t, err)
+
+				requestBody, err := io.ReadAll(request.Body)
+				require.NoError(t, err)
+
+				h := hmac.New(sha256.New, []byte(test.secretKey))
+				h.Write(requestBody)
+				calculated := h.Sum(nil)
+
+				if test.success {
+					assert.True(t, hmac.Equal(calculated, hexSign))
+
+				} else {
+					assert.False(t, hmac.Equal(calculated, hexSign))
+				}
+
+			} else {
+				assert.True(t, sign == "")
 			}
 		})
 	}
