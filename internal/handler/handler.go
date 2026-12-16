@@ -109,6 +109,7 @@ func UpdateMetricPluralJSON(srv Service, logger *slog.Logger) http.HandlerFunc {
 
 		for _, m := range metrics {
 			if err := validateMetric(&m); err != nil {
+				logger.Debug(err.Error(), slog.String("ID", m.ID), slog.String("mType", m.MType))
 				JSONErrorRequestHelper(w, r, logger, http.StatusBadRequest)
 				return
 			}

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
+	"github.com/shirou/gopsutil/v4/load"
+	"github.com/shirou/gopsutil/v4/mem"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -24,14 +26,16 @@ type MetricsRepository interface {
 type AgentService struct {
 	repo                 MetricsRepository
 	client               *Client
+	rateLimit            int64
 	memStatNamesToUpdate string
 	logger               *slog.Logger
 }
 
-func NewAgentService(repo MetricsRepository, client *Client, logger *slog.Logger) *AgentService {
+func NewAgentService(repo MetricsRepository, client *Client, rateLimit int64, logger *slog.Logger) *AgentService {
 	return &AgentService{
-		repo:   repo,
-		client: client,
+		repo:      repo,
+		client:    client,
+		rateLimit: rateLimit,
 		memStatNamesToUpdate: `Alloc BuckHashSys Frees GCCPUFraction GCSys HeapAlloc HeapIdle 
 		HeapInuse HeapObjects HeapReleased HeapSys LastGC Lookups MCacheInuse MCacheSys 
 		MSpanInuse MSpanSys Mallocs NextGC NumForcedGC NumGC OtherSys PauseTotalNs StackInuse 
@@ -58,16 +62,22 @@ func (s *AgentService) saveGauge(ctx context.Context, name string, value float64
 }
 
 func (s *AgentService) UpdateAll(ctx context.Context) {
-	if err := s.updateMemStatMetrics(ctx); err != nil {
-		s.logger.Error(err.Error())
-	}
+	g, ctx := errgroup.WithContext(ctx)
 
-	err := s.incCounter(ctx, "PollCount", 1)
-	if err != nil {
-		s.logger.Error(err.Error())
-	}
-	err = s.saveGauge(ctx, "RandomValue", rand.Float64())
-	if err != nil {
+	g.Go(func() error {
+		return s.updateMemStatMetrics(ctx)
+	})
+	g.Go(func() error {
+		return s.incCounter(ctx, "PollCount", 1)
+	})
+	g.Go(func() error {
+		return s.saveGauge(ctx, "RandomValue", rand.Float64())
+	})
+	g.Go(func() error {
+		return s.UpdateGoPSUtilMetrics(ctx)
+	})
+
+	if err := g.Wait(); err != nil {
 		s.logger.Error(err.Error())
 	}
 }
@@ -104,22 +114,64 @@ func (s *AgentService) updateMemStatMetrics(ctx context.Context) error {
 	return nil
 }
 
-func (s *AgentService) SendAll(ctx context.Context) {
+func (s *AgentService) UpdateGoPSUtilMetrics(ctx context.Context) error {
 	g, ctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
-		return s.SendMemStatMetrics(ctx)
-	})
-	g.Go(func() error {
-		return s.sendMetrics(ctx, models.Gauge, "RandomValue")
-	})
-	g.Go(func() error {
-		err := s.sendMetrics(ctx, models.Counter, "PollCount")
+		v, err := mem.VirtualMemoryWithContext(ctx)
 		if err != nil {
 			return err
 		}
-		s.resetCounter(ctx, "PollCount")
-		return nil
+		err = s.saveGauge(ctx, "TotalMemory", float64(v.Total))
+		if err != nil {
+			return err
+		}
+		return s.saveGauge(ctx, "FreeMemory", float64(v.Free))
+	})
+
+	g.Go(func() error {
+		loadAvg, err := load.AvgWithContext(ctx)
+		if err != nil {
+			return err
+		}
+		return s.saveGauge(ctx, "CPUutilization1", loadAvg.Load1)
+	})
+
+	return g.Wait()
+}
+
+func (s *AgentService) SendAll(ctx context.Context) {
+	g, ctx := errgroup.WithContext(ctx)
+
+	semaphore := make(chan struct{}, s.rateLimit)
+	defer close(semaphore)
+
+	g.Go(func() error {
+		semaphore <- struct{}{}
+		err := s.SendMemStatMetrics(ctx)
+		<-semaphore
+		return err
+	})
+	g.Go(func() error {
+		semaphore <- struct{}{}
+		err := s.SendPSUtilMetrics(ctx)
+		<-semaphore
+		return err
+	})
+	g.Go(func() error {
+		semaphore <- struct{}{}
+		err := s.sendMetrics(ctx, models.Gauge, "RandomValue")
+		<-semaphore
+		return err
+	})
+	g.Go(func() error {
+		semaphore <- struct{}{}
+		err := s.sendMetrics(ctx, models.Counter, "PollCount")
+		<-semaphore
+		if err != nil {
+			return err
+		}
+		return s.resetCounter(ctx, "PollCount")
 	})
 	if err := g.Wait(); err != nil {
 		s.logger.Error("send metrics failed", slog.String("msg", err.Error()))
@@ -127,21 +179,43 @@ func (s *AgentService) SendAll(ctx context.Context) {
 }
 
 func (s *AgentService) SendMemStatMetrics(ctx context.Context) error {
-	metrics := make([]models.Metrics, 0)
+	return s.sendMetricsPlural(ctx, strings.Fields(s.memStatNamesToUpdate))
+}
 
-	for _, mName := range strings.Fields(s.memStatNamesToUpdate) {
-		m, ok := s.readMetrics(ctx, models.Gauge, mName)
-		if ok {
-			metrics = append(metrics, *m)
-		} else {
-			s.logger.Warn("read metric failed", slog.String("ID", mName))
-		}
+func (s *AgentService) SendPSUtilMetrics(ctx context.Context) error {
+	metricNames := []string{"TotalMemory", "FreeMemory", "CPUutilization1"}
+	return s.sendMetricsPlural(ctx, metricNames)
+}
+
+func (s *AgentService) sendMetricsPlural(ctx context.Context, gaugeMetricNames []string) error {
+	metrics, err := s.getMetrics(ctx, models.Gauge, gaugeMetricNames)
+	if err != nil {
+		return err
 	}
 
 	if len(metrics) > 0 {
 		return s.client.postMetricsPlural(ctx, metrics)
 	} else {
 		return errors.New("no metrics to send")
+	}
+}
+
+func (s *AgentService) getMetrics(ctx context.Context, mType string, mNames []string) ([]models.Metrics, error) {
+	metrics := make([]models.Metrics, 0, len(mNames))
+
+	for _, mName := range mNames {
+		m, ok := s.readMetrics(ctx, mType, mName)
+		if ok {
+			metrics = append(metrics, *m)
+		} else {
+			s.logger.Warn("read metric failed", slog.String("ID", mName), slog.String("mType", mType))
+		}
+	}
+
+	if len(mNames) == 0 || len(metrics) > 0 {
+		return metrics, nil
+	} else {
+		return nil, errors.New("no metrics found")
 	}
 }
 

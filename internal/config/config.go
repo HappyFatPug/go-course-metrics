@@ -19,10 +19,11 @@ type StoreConfig struct {
 }
 
 type ServerConfig struct {
-	NetAddr  flags.NetAddress `env:"ADDRESS"`
-	StoreCfg *StoreConfig
-	DBCfg    *DBConfig
-	Debug    bool
+	NetAddr   flags.NetAddress `env:"ADDRESS"`
+	StoreCfg  *StoreConfig
+	DBCfg     *DBConfig
+	SecretKey string `env:"KEY"`
+	Debug     bool
 }
 
 func GetServerConfig() *ServerConfig {
@@ -40,6 +41,7 @@ func GetServerConfig() *ServerConfig {
 	flag.StringVar(&config.StoreCfg.FileStoragePath, "f", "./dump.json", "File storeage path")
 	flag.BoolVar(&config.StoreCfg.Restore, "r", false, "Restore from store file")
 	flag.StringVar(&config.DBCfg.DatabaseDSN, "d", "", "DB connect string")
+	flag.StringVar(&config.SecretKey, "k", "", "Secret key")
 
 	// parse cli arguments
 	flag.Parse()
@@ -58,15 +60,17 @@ func GetServerConfig() *ServerConfig {
 }
 
 type AgentClientConfig struct {
-	Scheme  string
-	NetAddr flags.NetAddress `env:"ADDRESS"`
-	UseGzip bool
+	Scheme    string
+	NetAddr   flags.NetAddress `env:"ADDRESS"`
+	UseGzip   bool
+	SecretKey string `env:"KEY"`
 }
 
 type AgentConfig struct {
 	ClientConfig   *AgentClientConfig
 	ReportInterval int64 `env:"REPORT_INTERVAL"`
 	PollInterval   int64 `env:"POLL_INTERVAL"`
+	RateLimit      int64 `env:"RATE_LIMIT"`
 	Debug          bool
 }
 
@@ -87,6 +91,8 @@ func GetAgentConfig() *AgentConfig {
 	flag.Var(&clientConfig.NetAddr, "a", "Net address host:port")
 	flag.Int64Var(&config.PollInterval, "p", 2, "Poll interval in sec")
 	flag.Int64Var(&config.ReportInterval, "r", 10, "Report interval in sec")
+	flag.StringVar(&clientConfig.SecretKey, "k", "", "Secret key")
+	flag.Int64Var(&config.RateLimit, "l", 2, "Rate limit")
 
 	// parse cli arguments
 	flag.Parse()

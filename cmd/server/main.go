@@ -46,7 +46,9 @@ func main() {
 		Addr: config.NetAddr.String(),
 		Handler: middleware.GzipMiddleware(app.Logger)(
 			middleware.WithLogging(app.Logger)(
-				router,
+				middleware.HMACMiddleware(config.SecretKey, app.Logger)(
+					router,
+				),
 			),
 		),
 	}
