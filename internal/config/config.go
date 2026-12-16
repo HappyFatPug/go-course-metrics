@@ -70,6 +70,7 @@ type AgentConfig struct {
 	ClientConfig   *AgentClientConfig
 	ReportInterval int64 `env:"REPORT_INTERVAL"`
 	PollInterval   int64 `env:"POLL_INTERVAL"`
+	RateLimit      int64 `env:"RATE_LIMIT"`
 	Debug          bool
 }
 
@@ -91,6 +92,7 @@ func GetAgentConfig() *AgentConfig {
 	flag.Int64Var(&config.PollInterval, "p", 2, "Poll interval in sec")
 	flag.Int64Var(&config.ReportInterval, "r", 10, "Report interval in sec")
 	flag.StringVar(&clientConfig.SecretKey, "k", "", "Secret key")
+	flag.Int64Var(&config.RateLimit, "l", 2, "Rate limit")
 
 	// parse cli arguments
 	flag.Parse()

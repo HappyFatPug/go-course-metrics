@@ -30,7 +30,7 @@ func ConfigureTestApp(config *config.AgentConfig) *App {
 
 	return &App{
 		Debug:          config.Debug,
-		Service:        NewAgentService(memRepo, client, logger),
+		Service:        NewAgentService(memRepo, client, config.RateLimit, logger),
 		Logger:         logger,
 		PollInterval:   time.Second * time.Duration(config.PollInterval),
 		ReportInterval: time.Second * time.Duration(config.ReportInterval),

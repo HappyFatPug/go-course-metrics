@@ -104,7 +104,7 @@ func TestPostMetrics(t *testing.T) {
 	}
 }
 
-func TestRetry(t *testing.T) {
+func TestRetryAgent(t *testing.T) {
 	testCases := []struct {
 		name         string
 		success      bool
@@ -157,7 +157,6 @@ func TestRetry(t *testing.T) {
 			}
 
 			srv := httptest.NewServer(handler)
-			defer srv.Close()
 
 			client := &http.Client{
 				Timeout: test.clientTimout,
@@ -185,6 +184,8 @@ func TestRetry(t *testing.T) {
 			start := time.Now()
 			resp, err := agentClient.callRetry(t.Context(), request)
 			duration := time.Since(start)
+
+			srv.Close()
 
 			if resp != nil {
 				defer resp.Body.Close()
