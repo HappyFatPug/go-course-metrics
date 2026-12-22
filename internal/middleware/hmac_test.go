@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -60,7 +60,7 @@ func TestHMACMiddleware(t *testing.T) {
 			_, err = h.Write(test.clientBody)
 			require.NoError(t, err)
 
-			r.Header.Set("HashSHA256", hex.EncodeToString(h.Sum(nil)))
+			r.Header.Set("HashSHA256", base64.StdEncoding.EncodeToString(h.Sum(nil)))
 
 			resp, err := srv.Client().Do(r)
 			require.NoError(t, err)
@@ -72,7 +72,7 @@ func TestHMACMiddleware(t *testing.T) {
 				fmt.Println("serverSign", serverSign)
 				assert.NotEqual(t, "", serverSign)
 
-				serverSignHex, err := hex.DecodeString(serverSign)
+				serverSignHex, err := base64.StdEncoding.DecodeString(serverSign)
 				assert.NoError(t, err)
 
 				serverH := hmac.New(sha256.New, []byte(test.serverKey))

@@ -3,7 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,7 +79,9 @@ func (client *Client) postMetricsPlural(ctx context.Context, metrics []models.Me
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	client.signBody(req, body)
+	if err = client.signBody(req, body); err != nil {
+		return err
+	}
 
 	resp, err := client.callRetry(ctx, req)
 	if err != nil {
@@ -127,7 +129,9 @@ func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*mode
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	client.signBody(req, body)
+	if err = client.signBody(req, body); err != nil {
+		return nil, err
+	}
 
 	resp, err := client.callRetry(ctx, req)
 
@@ -209,7 +213,7 @@ func (client *Client) signBody(req *http.Request, body []byte) error {
 		if err != nil {
 			return err
 		}
-		req.Header.Add("HashSHA256", hex.EncodeToString(sign))
+		req.Header.Add("HashSHA256", base64.StdEncoding.EncodeToString(sign))
 	}
 	return nil
 }

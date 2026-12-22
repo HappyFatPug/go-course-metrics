@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -258,7 +258,7 @@ func TestHashSign(t *testing.T) {
 			if test.secretKey != "" {
 				assert.True(t, sign != "")
 
-				hexSign, err := hex.DecodeString(sign)
+				hexSign, err := base64.StdEncoding.DecodeString(sign)
 				require.NoError(t, err)
 
 				requestBody, err := io.ReadAll(request.Body)

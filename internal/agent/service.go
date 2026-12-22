@@ -9,9 +9,10 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"time"
 
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
-	"github.com/shirou/gopsutil/v4/load"
+	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 	"golang.org/x/sync/errgroup"
 )
@@ -130,14 +131,44 @@ func (s *AgentService) UpdateGoPSUtilMetrics(ctx context.Context) error {
 	})
 
 	g.Go(func() error {
-		loadAvg, err := load.AvgWithContext(ctx)
+		loadAvg, err := cpu.PercentWithContext(ctx, 1*time.Second, true)
 		if err != nil {
 			return err
 		}
-		return s.saveGauge(ctx, "CPUutilization1", loadAvg.Load1)
+		for n, nCPUutilization := range loadAvg {
+			err := s.saveGauge(ctx, fmt.Sprintf("CPUutilization%d", n+1), nCPUutilization)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 
 	return g.Wait()
+}
+
+func (s *AgentService) jobWithSemaphoreContext(ctx context.Context, sem chan struct{},
+	work func() error) func() error {
+
+	return func() error {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			s.logger.Warn("worker finished by context")
+			return ctx.Err()
+		}
+
+		err := work()
+
+		select {
+		case <-sem:
+		case <-ctx.Done():
+			s.logger.Warn("worker finished by context")
+			return errors.Join(err, ctx.Err())
+		}
+
+		return err
+	}
 }
 
 func (s *AgentService) SendAll(ctx context.Context) {
@@ -146,33 +177,23 @@ func (s *AgentService) SendAll(ctx context.Context) {
 	semaphore := make(chan struct{}, s.rateLimit)
 	defer close(semaphore)
 
-	g.Go(func() error {
-		semaphore <- struct{}{}
-		err := s.SendMemStatMetrics(ctx)
-		<-semaphore
-		return err
-	})
-	g.Go(func() error {
-		semaphore <- struct{}{}
-		err := s.SendPSUtilMetrics(ctx)
-		<-semaphore
-		return err
-	})
-	g.Go(func() error {
-		semaphore <- struct{}{}
-		err := s.sendMetrics(ctx, models.Gauge, "RandomValue")
-		<-semaphore
-		return err
-	})
-	g.Go(func() error {
-		semaphore <- struct{}{}
+	g.Go(s.jobWithSemaphoreContext(ctx, semaphore, func() error {
+		return s.SendMemStatMetrics(ctx)
+	}))
+	g.Go(s.jobWithSemaphoreContext(ctx, semaphore, func() error {
+		return s.SendPSUtilMetrics(ctx)
+	}))
+	g.Go(s.jobWithSemaphoreContext(ctx, semaphore, func() error {
+		return s.sendMetrics(ctx, models.Gauge, "RandomValue")
+	}))
+	g.Go(s.jobWithSemaphoreContext(ctx, semaphore, func() error {
 		err := s.sendMetrics(ctx, models.Counter, "PollCount")
-		<-semaphore
 		if err != nil {
 			return err
 		}
 		return s.resetCounter(ctx, "PollCount")
-	})
+	}))
+
 	if err := g.Wait(); err != nil {
 		s.logger.Error("send metrics failed", slog.String("msg", err.Error()))
 	}
@@ -183,7 +204,10 @@ func (s *AgentService) SendMemStatMetrics(ctx context.Context) error {
 }
 
 func (s *AgentService) SendPSUtilMetrics(ctx context.Context) error {
-	metricNames := []string{"TotalMemory", "FreeMemory", "CPUutilization1"}
+	metricNames := []string{"TotalMemory", "FreeMemory"}
+	for n := range runtime.NumCPU() {
+		metricNames = append(metricNames, fmt.Sprintf("CPUutilization%d", n+1))
+	}
 	return s.sendMetricsPlural(ctx, metricNames)
 }
 

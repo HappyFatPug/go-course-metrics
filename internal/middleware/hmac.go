@@ -2,7 +2,7 @@ package middleware
 
 import (
 	"bytes"
-	"encoding/hex"
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"net/http"
@@ -34,16 +34,16 @@ func HMACMiddleware(secretKey string, logger *slog.Logger) mux.MiddlewareFunc {
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
-			clientSign := r.Header.Get("HashSHA256")
+			if secretKey != "" {
+				clientSign := r.Header.Get("HashSHA256")
 
-			if clientSign != "" && secretKey != "" {
 				if clientSign == "" {
 					logger.Debug("no required body sign provided")
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 
-				clientSignHex, err := hex.DecodeString(clientSign)
+				clientSignHex, err := base64.StdEncoding.DecodeString(clientSign)
 				if err != nil {
 					logger.Debug("client sign decode error", slog.String("msg", err.Error()))
 					w.WriteHeader(http.StatusBadRequest)
@@ -79,7 +79,7 @@ func HMACMiddleware(secretKey string, logger *slog.Logger) mux.MiddlewareFunc {
 				}
 				h.ServeHTTP(&hmacW, r)
 
-				w.Header().Add("HashSHA256", hex.EncodeToString(hmacW.h.Sum(nil)))
+				w.Header().Add("HashSHA256", base64.StdEncoding.EncodeToString(hmacW.h.Sum(nil)))
 				w.WriteHeader(hmacW.statusCode)
 				_, err = w.Write(hmacW.buf.Bytes())
 				if err != nil {
