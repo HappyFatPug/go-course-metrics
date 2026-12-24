@@ -173,9 +173,7 @@ func (s *AgentService) getMemStatMetrics(ctx context.Context) ([]models.Metrics,
 
 func (s *AgentService) getPSUtilMetrics(ctx context.Context) ([]models.Metrics, error) {
 	metricNames := []string{"TotalMemory", "FreeMemory"}
-	for _, mName := range s.cpuUtilizationMetricNames {
-		metricNames = append(metricNames, mName)
-	}
+	metricNames = append(metricNames, s.cpuUtilizationMetricNames...)
 	return s.getMetrics(ctx, models.Gauge, metricNames)
 }
 
