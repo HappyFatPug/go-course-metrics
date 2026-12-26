@@ -42,11 +42,18 @@ func main() {
 	jsonRouter.HandleFunc("/update/", handler.UpdateMetricJSON(app.Service, app.Logger)).Methods("POST")
 	jsonRouter.HandleFunc("/updates/", handler.UpdateMetricPluralJSON(app.Service, app.Logger)).Methods("POST")
 
+	var h http.Handler
+	if config.SecretKey != "" {
+		h = middleware.HMACMiddleware(config.SecretKey, app.Logger)(router)
+	} else {
+		h = router
+	}
+
 	server := http.Server{
 		Addr: config.NetAddr.String(),
 		Handler: middleware.GzipMiddleware(app.Logger)(
 			middleware.WithLogging(app.Logger)(
-				router,
+				h,
 			),
 		),
 	}

@@ -118,3 +118,27 @@ func (repo *InMemMetricsRepository) Delete(_ context.Context, m *models.Metrics)
 	}
 	return errors.New("wrong type")
 }
+
+func (repo *InMemMetricsRepository) Pop(_ context.Context, mType, name string) (*models.Metrics, bool) {
+	switch mType {
+	case models.Counter:
+		repo.counterMu.Lock()
+		defer repo.counterMu.Unlock()
+
+		value, ok := repo.counterBuf[name]
+		if ok {
+			delete(repo.counterBuf, name)
+			return &models.Metrics{ID: name, MType: models.Counter, Delta: &value}, ok
+		}
+	case models.Gauge:
+		repo.gaugeMu.Lock()
+		defer repo.gaugeMu.Unlock()
+
+		value, ok := repo.gaugeBuf[name]
+		if ok {
+			delete(repo.gaugeBuf, name)
+			return &models.Metrics{ID: name, MType: models.Gauge, Value: &value}, ok
+		}
+	}
+	return nil, false
+}

@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/HappyFatPug/go-course-metrics/internal/config"
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
 	"github.com/HappyFatPug/go-course-metrics/pkg/compress"
+	"github.com/HappyFatPug/go-course-metrics/pkg/crypt"
 )
 
 type Client struct {
@@ -24,6 +26,7 @@ type Client struct {
 	useGzip    bool
 	maxRetries int
 	baseDelay  time.Duration
+	secretKey  string
 }
 
 func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
@@ -38,6 +41,7 @@ func NewClient(config *config.AgentClientConfig, logger *slog.Logger) *Client {
 		useGzip:    config.UseGzip,
 		maxRetries: 3,
 		baseDelay:  1 * time.Second,
+		secretKey:  config.SecretKey,
 	}
 }
 
@@ -73,6 +77,10 @@ func (client *Client) postMetricsPlural(ctx context.Context, metrics []models.Me
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
+	}
+
+	if err = client.signBody(req, body); err != nil {
+		return err
 	}
 
 	resp, err := client.callRetry(ctx, req)
@@ -119,6 +127,10 @@ func (client *Client) postMetrics(ctx context.Context, m *models.Metrics) (*mode
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
+	}
+
+	if err = client.signBody(req, body); err != nil {
+		return nil, err
 	}
 
 	resp, err := client.callRetry(ctx, req)
@@ -193,4 +205,15 @@ func (client *Client) callRetry(ctx context.Context, req *http.Request) (*http.R
 		slog.String("url", req.URL.String()),
 		slog.String("msg", lastErr.Error()))
 	return nil, lastErr
+}
+
+func (client *Client) signBody(req *http.Request, body []byte) error {
+	if client.secretKey != "" {
+		sign, err := crypt.GetSign(client.secretKey, body)
+		if err != nil {
+			return err
+		}
+		req.Header.Add("HashSHA256", base64.StdEncoding.EncodeToString(sign))
+	}
+	return nil
 }

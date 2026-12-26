@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestRetry(t *testing.T) {
+func TestRetryDB(t *testing.T) {
 	testCases := []struct {
 		name         string
 		dbConnOK     bool

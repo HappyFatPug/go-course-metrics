@@ -9,23 +9,29 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/mem"
 	"golang.org/x/sync/errgroup"
 )
 
 type MetricsRepository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
 	SaveUpdate(ctx context.Context, m *models.Metrics) error
-	Delete(ctx context.Context, m *models.Metrics) error
 	GetAll(ctx context.Context) []models.Metrics
+	Pop(ctx context.Context, mType, name string) (*models.Metrics, bool)
 }
 
 type AgentService struct {
-	repo                 MetricsRepository
-	client               *Client
-	memStatNamesToUpdate string
-	logger               *slog.Logger
+	repo                      MetricsRepository
+	client                    *Client
+	memStatNamesToUpdate      string
+	cpuUtilizationMetricNames []string
+	logger                    *slog.Logger
+	mu                        sync.Mutex
 }
 
 func NewAgentService(repo MetricsRepository, client *Client, logger *slog.Logger) *AgentService {
@@ -46,28 +52,38 @@ func (s *AgentService) incCounter(ctx context.Context, name string, delta int64)
 		ID:    name,
 		Delta: &delta,
 	}
-	return s.repo.SaveUpdate(ctx, metric)
-}
-
-func (s *AgentService) resetCounter(ctx context.Context, name string) error {
-	return s.repo.Delete(ctx, &models.Metrics{ID: name, MType: models.Counter})
+	err := s.repo.SaveUpdate(ctx, metric)
+	if err == nil {
+		s.logger.Debug("counter increased", slog.String("ID", name), slog.Int64("delta", delta))
+	}
+	return err
 }
 
 func (s *AgentService) saveGauge(ctx context.Context, name string, value float64) error {
-	return s.repo.SaveUpdate(ctx, &models.Metrics{ID: name, MType: models.Gauge, Value: &value})
+	err := s.repo.SaveUpdate(ctx, &models.Metrics{ID: name, MType: models.Gauge, Value: &value})
+	if err == nil {
+		s.logger.Debug("gauge saved", slog.String("ID", name), slog.Float64("value", value))
+	}
+	return err
 }
 
-func (s *AgentService) UpdateAll(ctx context.Context) {
-	if err := s.updateMemStatMetrics(ctx); err != nil {
-		s.logger.Error(err.Error())
-	}
+func (s *AgentService) UpdateAllJob(ctx context.Context) {
+	g, ctx := errgroup.WithContext(ctx)
 
-	err := s.incCounter(ctx, "PollCount", 1)
-	if err != nil {
-		s.logger.Error(err.Error())
-	}
-	err = s.saveGauge(ctx, "RandomValue", rand.Float64())
-	if err != nil {
+	g.Go(func() error {
+		return s.updateMemStatMetrics(ctx)
+	})
+	g.Go(func() error {
+		return s.incCounter(ctx, "PollCount", 1)
+	})
+	g.Go(func() error {
+		return s.saveGauge(ctx, "RandomValue", rand.Float64())
+	})
+	g.Go(func() error {
+		return s.UpdateGoPSUtilMetrics(ctx)
+	})
+
+	if err := g.Wait(); err != nil {
 		s.logger.Error(err.Error())
 	}
 }
@@ -98,46 +114,132 @@ func (s *AgentService) updateMemStatMetrics(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		s.logger.Debug("MemStat gauge saved", slog.String("ID", fieldName), slog.Float64("value", value))
 	}
 
 	return nil
 }
 
-func (s *AgentService) SendAll(ctx context.Context) {
+func (s *AgentService) UpdateGoPSUtilMetrics(ctx context.Context) error {
 	g, ctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
-		return s.SendMemStatMetrics(ctx)
-	})
-	g.Go(func() error {
-		return s.sendMetrics(ctx, models.Gauge, "RandomValue")
-	})
-	g.Go(func() error {
-		err := s.sendMetrics(ctx, models.Counter, "PollCount")
+		v, err := mem.VirtualMemoryWithContext(ctx)
 		if err != nil {
 			return err
 		}
-		s.resetCounter(ctx, "PollCount")
+		err = s.saveGauge(ctx, "TotalMemory", float64(v.Total))
+		if err != nil {
+			return err
+		}
+		return s.saveGauge(ctx, "FreeMemory", float64(v.Free))
+	})
+
+	g.Go(func() error {
+		loadAvg, err := cpu.PercentWithContext(ctx, 1*time.Second, true)
+		if err != nil {
+			return err
+		}
+
+		saveNames := s.cpuUtilizationMetricNames == nil
+		if saveNames {
+			// concurrent s.cpuUtilizationMetricNames usage protection
+			s.mu.Lock()
+			defer s.mu.Unlock()
+		}
+
+		for n, nCPUutilization := range loadAvg {
+			metricName := fmt.Sprintf("CPUutilization%d", n+1)
+			err := s.saveGauge(ctx, metricName, nCPUutilization)
+			if err != nil {
+				return err
+			}
+
+			if saveNames {
+				s.cpuUtilizationMetricNames = append(s.cpuUtilizationMetricNames, metricName)
+			}
+		}
 		return nil
 	})
-	if err := g.Wait(); err != nil {
-		s.logger.Error("send metrics failed", slog.String("msg", err.Error()))
+
+	return g.Wait()
+}
+
+func (s *AgentService) getMemStatMetrics(ctx context.Context) ([]models.Metrics, error) {
+	return s.getMetrics(ctx, models.Gauge, strings.Fields(s.memStatNamesToUpdate))
+}
+
+func (s *AgentService) getPSUtilMetrics(ctx context.Context) ([]models.Metrics, error) {
+	metricNames := []string{"TotalMemory", "FreeMemory"}
+
+	s.mu.Lock()
+	metricNames = append(metricNames, s.cpuUtilizationMetricNames...)
+	s.mu.Unlock()
+
+	return s.getMetrics(ctx, models.Gauge, metricNames)
+}
+
+func (s *AgentService) getCustomMetrics(ctx context.Context) ([]models.Metrics, error) {
+	var metrics []models.Metrics
+
+	m, ok := s.readMetrics(ctx, models.Gauge, "RandomValue")
+	if !ok {
+		return nil, fmt.Errorf("cannot read metrics %s %s", models.Gauge, "RandomValue")
+	} else {
+		metrics = append(metrics, *m)
+	}
+
+	return metrics, nil
+}
+
+func (s *AgentService) getAllMetrics(ctx context.Context) ([]models.Metrics, error) {
+	metrics, err := s.getMemStatMetrics(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if psUtilMetrics, err := s.getPSUtilMetrics(ctx); err != nil {
+		return nil, err
+	} else {
+		metrics = append(metrics, psUtilMetrics...)
+	}
+
+	if customMetrics, err := s.getCustomMetrics(ctx); err != nil {
+		return nil, err
+	} else {
+		metrics = append(metrics, customMetrics...)
+	}
+
+	return metrics, err
+}
+
+func (s *AgentService) SendAllJob(ctx context.Context) {
+	err := s.sendAll(ctx)
+	if err != nil {
+		s.logger.Warn("SendAll job failed", slog.String("msg", err.Error()))
 	}
 }
 
-func (s *AgentService) SendMemStatMetrics(ctx context.Context) error {
-	metrics := make([]models.Metrics, 0)
-
-	for _, mName := range strings.Fields(s.memStatNamesToUpdate) {
-		m, ok := s.readMetrics(ctx, models.Gauge, mName)
-		if ok {
-			metrics = append(metrics, *m)
-		} else {
-			s.logger.Warn("read metric failed", slog.String("ID", mName))
-		}
+func (s *AgentService) sendAll(ctx context.Context) error {
+	metrics, err := s.getAllMetrics(ctx)
+	if err != nil {
+		return err
 	}
 
+	pollCount, ok := s.popCounter(ctx, "PollCount")
+	if !ok {
+		return fmt.Errorf("cannot read metrics %s %s", models.Counter, "PollCount")
+	} else {
+		metrics = append(metrics, *pollCount)
+	}
+
+	err = s.sendMetricsPlural(ctx, metrics)
+	if err != nil {
+		return errors.Join(err, s.incCounter(ctx, "PollCount", *pollCount.Delta))
+	}
+	return nil
+}
+
+func (s *AgentService) sendMetricsPlural(ctx context.Context, metrics []models.Metrics) error {
 	if len(metrics) > 0 {
 		return s.client.postMetricsPlural(ctx, metrics)
 	} else {
@@ -145,16 +247,29 @@ func (s *AgentService) SendMemStatMetrics(ctx context.Context) error {
 	}
 }
 
-func (s *AgentService) sendMetrics(ctx context.Context, mType, name string) error {
-	m, ok := s.readMetrics(ctx, mType, name)
-	if !ok {
-		s.logger.Warn("Cannot read metrics", slog.String("ID", name))
-		return fmt.Errorf("cannot read metrics %s %s", mType, name)
+func (s *AgentService) getMetrics(ctx context.Context, mType string, mNames []string) ([]models.Metrics, error) {
+	metrics := make([]models.Metrics, 0, len(mNames))
+
+	for _, mName := range mNames {
+		m, ok := s.readMetrics(ctx, mType, mName)
+		if ok {
+			metrics = append(metrics, *m)
+		} else {
+			s.logger.Warn("read metric failed", slog.String("ID", mName), slog.String("mType", mType))
+		}
 	}
-	_, err := s.client.postMetrics(ctx, m)
-	return err
+
+	if len(mNames) == 0 || len(metrics) > 0 {
+		return metrics, nil
+	} else {
+		return nil, errors.New("no metrics found")
+	}
 }
 
 func (s *AgentService) readMetrics(ctx context.Context, mType string, name string) (*models.Metrics, bool) {
 	return s.repo.Find(ctx, mType, name)
+}
+
+func (s *AgentService) popCounter(ctx context.Context, name string) (*models.Metrics, bool) {
+	return s.repo.Pop(ctx, models.Counter, name)
 }

@@ -17,7 +17,7 @@ type App struct {
 	ReportInterval time.Duration
 }
 
-func ConfigureTestApp(config *config.AgentConfig) *App {
+func ConfigureApp(config *config.AgentConfig) *App {
 	var lLevel slog.Leveler = slog.LevelInfo
 	if config.Debug {
 		lLevel = slog.LevelDebug

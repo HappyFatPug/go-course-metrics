@@ -7,7 +7,6 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/HappyFatPug/go-course-metrics/internal/agent"
 	"github.com/HappyFatPug/go-course-metrics/internal/config"
@@ -15,7 +14,7 @@ import (
 
 func main() {
 	config := config.GetAgentConfig()
-	app := agent.ConfigureTestApp(config)
+	app := agent.ConfigureApp(config)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -25,7 +24,7 @@ func main() {
 	go func() {
 		defer wg.Done()
 		app.Logger.Info("Poller started", slog.String("period", app.PollInterval.String()))
-		worker(ctx, app.PollInterval, app.Service.UpdateAll)
+		agent.TimerJob(ctx, app.PollInterval, 1, app.Service.UpdateAllJob, app.Logger, "poller")
 		app.Logger.Info("Poller stopped")
 	}()
 
@@ -33,7 +32,7 @@ func main() {
 	go func() {
 		defer wg.Done()
 		app.Logger.Info("Sender started", slog.String("period", app.ReportInterval.String()))
-		worker(ctx, app.ReportInterval, app.Service.SendAll)
+		agent.TimerJob(ctx, app.ReportInterval, int(config.RateLimit), app.Service.SendAllJob, app.Logger, "sender")
 		app.Logger.Info("Sender stopped")
 	}()
 
@@ -41,18 +40,4 @@ func main() {
 	app.Logger.Warn("Shutdown signal received...")
 	wg.Wait()
 	app.Logger.Warn("Service stopped")
-}
-
-func worker(ctx context.Context, interval time.Duration, fun func(context.Context)) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			fun(ctx)
-		}
-	}
 }
