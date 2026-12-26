@@ -17,7 +17,7 @@ type App struct {
 	ReportInterval time.Duration
 }
 
-func ConfigureTestApp(config *config.AgentConfig) *App {
+func ConfigureApp(config *config.AgentConfig) *App {
 	var lLevel slog.Leveler = slog.LevelInfo
 	if config.Debug {
 		lLevel = slog.LevelDebug
@@ -30,7 +30,7 @@ func ConfigureTestApp(config *config.AgentConfig) *App {
 
 	return &App{
 		Debug:          config.Debug,
-		Service:        NewAgentService(memRepo, client, config.RateLimit, logger),
+		Service:        NewAgentService(memRepo, client, logger),
 		Logger:         logger,
 		PollInterval:   time.Second * time.Duration(config.PollInterval),
 		ReportInterval: time.Second * time.Duration(config.ReportInterval),

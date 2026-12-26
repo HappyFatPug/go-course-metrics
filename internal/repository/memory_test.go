@@ -104,3 +104,28 @@ func TestInMemMetricsRepositoryGetAll(t *testing.T) {
 		assert.True(t, slices.Contains([]string{"11", "44.33"}, m.ValueStr()))
 	}
 }
+
+func TestInMemMetricsRepositoryPop(t *testing.T) {
+	repo := NewInMemMetricsRepository()
+
+	var testCounterValue int64 = 1
+	testName := "testCounter"
+
+	repo.SaveUpdate(t.Context(), &models.Metrics{ID: testName, MType: models.Counter, Delta: &testCounterValue})
+
+	m1, ok := repo.Find(t.Context(), models.Counter, testName)
+	assert.True(t, ok)
+	assert.Equal(t, testCounterValue, *m1.Delta)
+
+	m2, ok := repo.Pop(t.Context(), models.Counter, testName)
+	assert.True(t, ok)
+	assert.Equal(t, testCounterValue, *m2.Delta)
+
+	m3, ok := repo.Pop(t.Context(), models.Counter, testName)
+	assert.False(t, ok)
+	assert.Nil(t, m3)
+
+	m4, ok := repo.Find(t.Context(), models.Counter, testName)
+	assert.False(t, ok)
+	assert.Nil(t, m4)
+}

@@ -2,7 +2,9 @@ package config
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"os"
 
 	"github.com/HappyFatPug/go-course-metrics/pkg/flags"
 	"github.com/caarlos0/env/v6"
@@ -103,5 +105,14 @@ func GetAgentConfig() *AgentConfig {
 		log.Fatal(err)
 	}
 
+	validate(&config)
+
 	return &config
+}
+
+func validate(c *AgentConfig) {
+	if c.RateLimit < 1 {
+		fmt.Fprintf(os.Stderr, "invalid value %d for flag -l: should be >= 1\n", c.RateLimit)
+		os.Exit(2)
+	}
 }

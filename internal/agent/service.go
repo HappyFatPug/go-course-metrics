@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	models "github.com/HappyFatPug/go-course-metrics/internal/model"
@@ -20,24 +21,23 @@ import (
 type MetricsRepository interface {
 	Find(ctx context.Context, mType, name string) (*models.Metrics, bool)
 	SaveUpdate(ctx context.Context, m *models.Metrics) error
-	Delete(ctx context.Context, m *models.Metrics) error
 	GetAll(ctx context.Context) []models.Metrics
+	Pop(ctx context.Context, mType, name string) (*models.Metrics, bool)
 }
 
 type AgentService struct {
 	repo                      MetricsRepository
 	client                    *Client
-	rateLimit                 int64
 	memStatNamesToUpdate      string
 	cpuUtilizationMetricNames []string
 	logger                    *slog.Logger
+	mu                        sync.Mutex
 }
 
-func NewAgentService(repo MetricsRepository, client *Client, rateLimit int64, logger *slog.Logger) *AgentService {
+func NewAgentService(repo MetricsRepository, client *Client, logger *slog.Logger) *AgentService {
 	return &AgentService{
-		repo:      repo,
-		client:    client,
-		rateLimit: rateLimit,
+		repo:   repo,
+		client: client,
 		memStatNamesToUpdate: `Alloc BuckHashSys Frees GCCPUFraction GCSys HeapAlloc HeapIdle 
 		HeapInuse HeapObjects HeapReleased HeapSys LastGC Lookups MCacheInuse MCacheSys 
 		MSpanInuse MSpanSys Mallocs NextGC NumForcedGC NumGC OtherSys PauseTotalNs StackInuse 
@@ -55,14 +55,6 @@ func (s *AgentService) incCounter(ctx context.Context, name string, delta int64)
 	err := s.repo.SaveUpdate(ctx, metric)
 	if err == nil {
 		s.logger.Debug("counter increased", slog.String("ID", name), slog.Int64("delta", delta))
-	}
-	return err
-}
-
-func (s *AgentService) resetCounter(ctx context.Context, name string) error {
-	err := s.repo.Delete(ctx, &models.Metrics{ID: name, MType: models.Counter})
-	if err == nil {
-		s.logger.Debug("counter reset", slog.String("ID", name))
 	}
 	return err
 }
@@ -149,6 +141,11 @@ func (s *AgentService) UpdateGoPSUtilMetrics(ctx context.Context) error {
 		}
 
 		saveNames := s.cpuUtilizationMetricNames == nil
+		if saveNames {
+			// concurrent s.cpuUtilizationMetricNames usage protection
+			s.mu.Lock()
+			defer s.mu.Unlock()
+		}
 
 		for n, nCPUutilization := range loadAvg {
 			metricName := fmt.Sprintf("CPUutilization%d", n+1)
@@ -173,7 +170,11 @@ func (s *AgentService) getMemStatMetrics(ctx context.Context) ([]models.Metrics,
 
 func (s *AgentService) getPSUtilMetrics(ctx context.Context) ([]models.Metrics, error) {
 	metricNames := []string{"TotalMemory", "FreeMemory"}
+
+	s.mu.Lock()
 	metricNames = append(metricNames, s.cpuUtilizationMetricNames...)
+	s.mu.Unlock()
+
 	return s.getMetrics(ctx, models.Gauge, metricNames)
 }
 
@@ -224,23 +225,16 @@ func (s *AgentService) sendAll(ctx context.Context) error {
 		return err
 	}
 
-	pollCount, ok := s.readMetrics(ctx, models.Counter, "PollCount")
+	pollCount, ok := s.popCounter(ctx, "PollCount")
 	if !ok {
 		return fmt.Errorf("cannot read metrics %s %s", models.Counter, "PollCount")
 	} else {
 		metrics = append(metrics, *pollCount)
 	}
 
-	oldPollCount := *pollCount.Delta
-
-	// reset counter before send - other workers will no resend same data
-	if err := s.resetCounter(ctx, "PollCount"); err != nil {
-		return err
-	}
-
 	err = s.sendMetricsPlural(ctx, metrics)
 	if err != nil {
-		return errors.Join(err, s.incCounter(ctx, "PollCount", oldPollCount))
+		return errors.Join(err, s.incCounter(ctx, "PollCount", *pollCount.Delta))
 	}
 	return nil
 }
@@ -274,4 +268,8 @@ func (s *AgentService) getMetrics(ctx context.Context, mType string, mNames []st
 
 func (s *AgentService) readMetrics(ctx context.Context, mType string, name string) (*models.Metrics, bool) {
 	return s.repo.Find(ctx, mType, name)
+}
+
+func (s *AgentService) popCounter(ctx context.Context, name string) (*models.Metrics, bool) {
+	return s.repo.Pop(ctx, models.Counter, name)
 }
